@@ -1,0 +1,9 @@
+item,model,calls,input_tokens_M,prompt_share,output_tokens_M,usd_standard,usd_batch,usd_batch_cached,usd_batch_with_30pct_margin
+"A1 second annotator, core",claude-haiku-5.5,300165,610.7,0.67,67.1,94.6,47.3,29.0,61.5
+A2 extra: all middle rounds,claude-haiku-5.5,880000,1798.2,0.67,197.5,278.6,139.3,85.4,181.1
+B quota with API labels in the loop,claude-haiku-5.5,508000,1025.0,0.67,114.0,159.5,79.8,48.7,103.7
+C1 PMC-Patients step 0,claude-haiku-5.5,7000,12.6,0.68,1.1,1.8,0.9,0.5,1.2
+C2 PMC-Patients private set,claude-haiku-5.5,240294,433.4,0.68,38.6,62.7,31.3,18.2,40.7
+D ICL label outside the schema,claude-haiku-5.5,47000,42.2,0.43,1.2,4.8,2.4,1.6,3.1
+R reference annotator on both test sets,claude-sonnet-5.5,4798,9.6,0.69,1.1,30.6,15.3,9.0,19.9
+R reference annotator on both test sets,claude-haiku-5.5,4798,9.6,0.69,1.1,1.5,0.8,0.5,1.0

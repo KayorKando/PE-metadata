@@ -1,0 +1,21 @@
+% ICML: one paragraph, ideally 4-6 sentences.
+% Numbers: bioRxiv, eps = 4, last round, mean of 5 seeds, Qwen2.5-7B labels
+% (claude/more-ft-results-2026-11-16.md, claude/augpe-ftt5-lenmatch-results-2026-11-17.md).
+% TODO: replace the semantic-attribute numbers once the second annotator (Claude Haiku) has relabelled both sides.
+% The length numbers need no annotator (word count is measured).
+\begin{abstract}
+Private Evolution (PE) produces differentially private (DP) synthetic text by
+asking a language model to rewrite the samples that win a noisy
+nearest-neighbour vote of the private data. We show that this vote holds only
+the attributes that its embedding separates. Across two datasets, two PE
+methods (\augpe{} and \maple{}) and every privacy level, including no noise at
+all, the other attributes of the synthetic text, length above all, move away
+from the private data round after round, while MAUVE computed in the vote's
+own embedding keeps rising. We give two fixes that spend no extra privacy
+budget: fine-tuning the vote embedding on annotator labels of the round-0
+synthetic pool, and a per-cell quota at the selection step. On bioRxiv at
+$\eps = 4$, the \ftvote{} lowers the last-round divergence of the drifting
+attributes from 0.28 to 0.09 JSD (length alone: 0.49 to 0.11) without lowering
+MAUVE, and matches the baseline's next-token accuracy once both are trained on
+the same amount of text.
+\end{abstract}

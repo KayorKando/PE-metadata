@@ -1,0 +1,10 @@
+*.aux
+*.log
+*.fls
+*.fdb_latexmk
+*.bbl
+*.blg
+*.out
+*.synctex.gz
+build.log
+*.tmp

@@ -1,0 +1,29 @@
+item,part,model,calls,words_per_text,input_tokens_M,output_tokens_M,usd_standard,twd_standard,twd_batch,count_source
+"A1 second annotator, core",OpenReview last round (unique),gemini-2.5-flash-lite,107818,473.3,201.1,23.9,29.67,979,490,measured
+"A1 second annotator, core",OpenReview last round (unique),gemini-3.1-flash-lite,107818,473.3,201.1,23.9,86.13,2842,1421,measured
+"A1 second annotator, core",OpenReview round 0 (unique),gemini-2.5-flash-lite,37549,289.9,59.7,8.3,9.3,307,153,measured
+"A1 second annotator, core",OpenReview round 0 (unique),gemini-3.1-flash-lite,37549,289.9,59.7,8.3,27.41,905,452,measured
+"A1 second annotator, core",OpenReview test set,gemini-2.5-flash-lite,2798,394.6,4.9,0.6,0.74,24,12,measured
+"A1 second annotator, core",OpenReview test set,gemini-3.1-flash-lite,2798,394.6,4.9,0.6,2.15,71,36,measured
+"A1 second annotator, core",bioRxiv last round,gemini-2.5-flash-lite,110000,300,152.6,13.6,20.7,683,342,"55 runs x 2,000; length assumed"
+"A1 second annotator, core",bioRxiv last round,gemini-3.1-flash-lite,110000,300,152.6,13.6,58.56,1933,966,"55 runs x 2,000; length assumed"
+"A1 second annotator, core",bioRxiv round 0 (unique),gemini-2.5-flash-lite,40000,190,48.9,4.9,6.87,227,113,assumed like OpenReview
+"A1 second annotator, core",bioRxiv round 0 (unique),gemini-3.1-flash-lite,40000,190,48.9,4.9,19.64,648,324,assumed like OpenReview
+"A1 second annotator, core",bioRxiv test set,gemini-2.5-flash-lite,2000,218.9,2.5,0.2,0.35,12,6,measured
+"A1 second annotator, core",bioRxiv test set,gemini-3.1-flash-lite,2000,218.9,2.5,0.2,1.0,33,17,measured
+A2 extra: all middle rounds,OpenReview,gemini-2.5-flash-lite,440000,430.5,792.5,97.5,118.27,3903,1951,"measured, no dedup"
+A2 extra: all middle rounds,OpenReview,gemini-3.1-flash-lite,440000,430.5,792.5,97.5,344.44,11366,5683,"measured, no dedup"
+A2 extra: all middle rounds,bioRxiv,gemini-2.5-flash-lite,440000,270,590.7,54.4,80.84,2668,1334,"220 run-rounds x 2,000; length assumed"
+A2 extra: all middle rounds,bioRxiv,gemini-3.1-flash-lite,440000,270,590.7,54.4,229.29,7567,3783,"220 run-rounds x 2,000; length assumed"
+B quota with Gemini labels in the loop,"OpenReview eps 4, 5 seeds",gemini-2.5-flash-lite,254000,414.2,451.3,56.3,67.65,2233,1116,"14,000 pool + 5 x 4 rounds x 12,000 new candidates"
+B quota with Gemini labels in the loop,"OpenReview eps 4, 5 seeds",gemini-3.1-flash-lite,254000,414.2,451.3,56.3,197.28,6510,3255,"14,000 pool + 5 x 4 rounds x 12,000 new candidates"
+B quota with Gemini labels in the loop,"bioRxiv eps 4, 5 seeds",gemini-2.5-flash-lite,254000,260,337.2,31.4,46.28,1527,764,same
+B quota with Gemini labels in the loop,"bioRxiv eps 4, 5 seeds",gemini-3.1-flash-lite,254000,260,337.2,31.4,131.41,4337,2168,same
+C1 PMC-Patients step 0,"5k demos + 2k test, real texts",gemini-2.5-flash-lite,7000,300,9.7,0.9,1.32,43,22,about 450 tokens per text
+C1 PMC-Patients step 0,"5k demos + 2k test, real texts",gemini-3.1-flash-lite,7000,300,9.7,0.9,3.73,123,61,about 450 tokens per text
+C2 PMC-Patients private set,only if PMC becomes a full dataset,gemini-2.5-flash-lite,240294,300,333.4,29.7,45.23,1493,746,ACTG-ARL train size
+C2 PMC-Patients private set,only if PMC becomes a full dataset,gemini-3.1-flash-lite,240294,300,333.4,29.7,127.93,4222,2111,ACTG-ARL train size
+D ICL label outside the schema,bioRxiv survivors + demos + test,gemini-2.5-flash-lite,47000,260,32.4,0.9,3.62,119,60,"4 arms x 5 seeds x 2,000 + 5,000 + 2,000"
+D ICL label outside the schema,bioRxiv survivors + demos + test,gemini-3.1-flash-lite,47000,260,32.4,0.9,9.52,314,157,"4 arms x 5 seeds x 2,000 + 5,000 + 2,000"
+E other-vendor check,OpenReview eps 4 last round + test,"other vendor, small model (Claude Haiku 5.5 / GPT-6 Luna)",51848,462.9,95.9,11.5,15.34,506,253,measured
+E other-vendor check,bioRxiv eps 4 last round + test,"other vendor, small model (Claude Haiku 5.5 / GPT-6 Luna)",52000,300,72.2,6.4,10.43,344,172,assumed

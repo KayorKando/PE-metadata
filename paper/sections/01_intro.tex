@@ -1,0 +1,85 @@
+\section{Introduction}
+\label{sec:intro}
+
+% P1: setting. Why PE matters, what everyone measures.
+Many holders of sensitive text cannot fine-tune a large model with DP-SGD
+\citep{abadi2016dpsgd}: the strongest models are only reachable through an API,
+and per-example gradient clipping is costly to run. Private Evolution (PE)
+\citep{lin2024pe} avoids training altogether. It starts from text that a
+language model writes without seeing private data, lets every private record
+vote for its nearest synthetic sample in an embedding space, adds Gaussian
+noise to the vote counts, keeps the winners, and asks the model to rewrite
+them. \augpe{} \citep{xie2024augpe} brought PE to text, and \maple{}
+\citep{chien2026maple} starts it from DP tabular metadata, which lets PE reach
+higher quality in fewer rounds. These methods are judged mainly by MAUVE
+\citep{pillutla2021mauve}, computed with the same sentence encoder that runs the
+vote, and by the accuracy of a model trained on the synthetic text.
+
+% P2: the observation (Figure 1).
+\Cref{fig:teaser} shows what this view misses. Over nine rounds of \augpe{} on
+bioRxiv abstracts at $\eps = 4$, MAUVE triples, from 0.20 to 0.62. Over the same
+rounds the length of the synthetic abstracts moves away from that of the
+private abstracts: the Jensen--Shannon divergence (JSD) between their
+word-count histograms grows from 0.41 to 0.63. Length is a plain property of
+the text and needs no annotator to measure. PE improves the score it reports
+and degrades a property it never checks.
+
+% P3: the explanation (the claim of the paper).
+We trace this to the vote. In each round, selection pulls the synthetic set
+toward the private data, but only along directions in which the vote embedding
+tells texts apart at nearest-neighbour resolution. Rewriting pulls the set
+toward the model's own habits, in every direction. An attribute that the
+embedding hardly separates, such as length in sentence-T5 \citep{ni2021sentencet5},
+gets only the second pull and drifts. We call such attributes \emph{blind}.
+Attributes that the embedding separates well can still drift, but more slowly
+(\cref{sec:drift}).
+\kh{Framing to confirm: ``the vote holds what its embedding separates''. The k-NN blind set is an a-priori proxy only: it misses research\_goal and experimental\_approach, and sample\_size is ``blind'' but does not drift.}
+
+% P4: the evidence that it is the vote and not something else.
+The drift is not a quirk of one method or of DP noise. It appears in \augpe{},
+whose prompts carry no metadata, and in \maple{}, whose prompts do. It appears
+on bioRxiv abstracts and on OpenReview reviews, at $\eps \in \{1, 2, 4\}$ and at
+$\eps = \infty$, where the vote has no noise at all. In both methods the same
+four bioRxiv attributes drift the most (Spearman 0.88 between the per-attribute
+changes of the two methods). Because MAUVE is computed in the vote's embedding,
+it cannot see what the vote cannot see: under the \stvote{} its score rises from
+0.59 to 0.72 over the rounds, while MAUVE computed with GPT-2 Large features
+falls from 0.11 to 0.03.
+
+% P5: the fixes.
+If the cause is the embedding, the remedy is to give the vote an embedding that
+separates the attributes. We fine-tune the vote encoder to classify annotator
+labels of the round-0 synthetic pool. The pool is generated before any private
+record is touched (or from DP metadata, in \maple{}), so the fine-tuning is
+post-processing and costs no privacy budget. For users who cannot fine-tune, a
+per-cell quota at the selection step keeps the shares of the blind attributes
+at their DP metadata targets, again at no extra cost.
+
+% P6: contributions. Keep to 3-4 bullets, 1-2 lines each.
+\paragraph{Contributions.}
+\begin{itemize}
+  \item We identify \emph{attribute drift} in PE: attributes that the vote
+        embedding does not separate move away from the private data over rounds,
+        in \augpe{} and \maple{}, on two datasets, at every $\eps$ including
+        $\eps = \infty$ (\cref{sec:drift}).
+  \item We show that MAUVE computed in the vote's own embedding rises while the
+        synthetic text drifts, so it should not be the only measure of PE
+        (\cref{sec:exp-mauve}).
+  \item We propose two fixes that use no extra privacy budget, a fine-tuned vote
+        embedding and a selection quota (\cref{sec:fixes}). The \ftvote{} cuts
+        the divergence of the drifting attributes by about 70\% on bioRxiv and
+        \tbd{45}\% on OpenReview at $\eps = 4$, with no loss in MAUVE or in
+        downstream next-token accuracy (\cref{sec:experiments}).
+\end{itemize}
+
+\begin{figure}[t]
+  \centering
+  \includegraphics[width=\linewidth]{results-2026-11-17/attr_rounds.pdf}
+  \caption{\tbd{Placeholder; to be remade as Figure 1.} \augpe{} on bioRxiv,
+    $\eps = 4$, 5 seeds. Left: MAUVE (sentence-T5 features) per round. Right:
+    JSD between the word-count histograms of the synthetic and the private
+    abstracts. MAUVE rises from 0.20 to 0.62; the length divergence rises from
+    0.41 to 0.63.}
+  \label{fig:teaser}
+\end{figure}
+\cl{Fig.~1 does not exist yet: two panels from figures/results-2026-11-17 (Aug-PE MAUVE and word\_count JSD per round, with the MAPLE t5 and ft curves added).}

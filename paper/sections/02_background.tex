@@ -1,0 +1,44 @@
+\section{Background: Private Evolution and its vote}
+\label{sec:background}
+
+\paragraph{Differential privacy.}
+A randomized algorithm $\mathcal{M}$ is $(\eps, \delta)$-DP if, for any two
+datasets $D, D'$ that differ in one record and any set $S$ of outputs,
+$\Pr[\mathcal{M}(D) \in S] \le e^{\eps} \Pr[\mathcal{M}(D') \in S] + \delta$.
+Like \maple{}, we account in zero-concentrated DP \citep{bun2016zcdp} and report
+$(\eps, \delta)$ with $\delta = 1/n$. \cl{Check $\delta$ convention against MAPLE's code.}
+
+\paragraph{Private Evolution.}
+Let $D = \{x_i\}_{i=1}^{n}$ be the private texts and $\phi$ a fixed text encoder.
+PE \citep{lin2024pe,xie2024augpe} keeps a synthetic set $S_t$ of $K$ texts and
+repeats three steps.
+(i) \emph{Vote:} each private text votes for its nearest synthetic candidate
+under $\|\phi(x) - \phi(s)\|_2$; the vote counts are released with Gaussian noise
+$\mathcal{N}(0, \sigma^2)$.
+(ii) \emph{Select:} the candidates with the highest noisy counts survive.
+(iii) \emph{Vary:} a language model rewrites each survivor into new candidates.
+Only step (i) reads private data, so the privacy cost is that of $T$ Gaussian
+histograms; everything else is post-processing.
+\cl{Check against Aug-PE / MAPLE code: number of neighbours per vote, top-K vs. proportional selection, whether survivors stay in the candidate pool.}
+
+\paragraph{\maple{}.}
+\maple{} \citep{chien2026maple} first extracts tabular metadata from each
+private text with an LLM annotator, releases a DP synthetic table with AIM
+\citep{mckenna2022aim} (10\% of the zCDP budget), and puts one synthetic
+metadata row into each initial prompt, together with a few donated examples.
+The rows then travel with the texts through the rounds: a rewrite is asked to
+keep the metadata of its parent. In \maple{}'s experiments $\phi$ is
+sentence-T5 \citep{ni2021sentencet5} and the model is Qwen2.5-7B-Instruct
+\citep{qwen2025qwen25}; we keep both.
+
+\paragraph{What the vote can see.}
+Step (ii) can only favour a candidate that is near private texts \emph{under
+$\phi$}. For an attribute $a$ (length, research area, tone), the vote moves the
+share of each value of $a$ toward the private share only to the extent that
+$\phi$ separates the values at nearest-neighbour resolution. We measure this
+before any private data is used: on the round-0 synthetic pool, we split the
+texts in two halves and compute, for each text in one half, the share of its
+$k = 5$ nearest neighbours in the other half that have the same value of $a$.
+After chance correction this gives a $\kappa$ between 0 (the neighbours carry no
+information about $a$) and 1. We call the attributes with the lowest $\kappa$
+\emph{blind}. \kh{Keep this definition, or define blindness by the measured effect of the vote ($g_t$)? Theory was cut, so the k-NN version is simpler.}

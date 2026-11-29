@@ -1,0 +1,19 @@
+round,attribute,n_tail_classes,tail_classes,real_share,expected_count,round0,t5,ft,n_tail_lt5_t5,n_tail_lt5_ft,t5_seeds,ft_seeds
+4,primary_research_area,10,Biochemistry|Biophysics|Pharmacology and Toxicology|Epidemiology|Structural Biology|Evolutionary Biology|Genetics|Developmental Biology|Cell Biology|Microbiology,0.157,314.0,342.4,269.8,303.0,1.6,0.5,5,2
+4,model_organism,9,Arabidopsis thaliana|Caenorhabditis elegans|In Silico / Computational|Zebrafish|Escherichia coli|Saccharomyces cerevisiae|Other|Drosophila melanogaster|Other Invertebrate,0.17350000000000002,347.00000000000006,492.2,329.8,360.0,0.0,0.0,5,2
+4,experimental_approach,5,Review / Meta-analysis|Clinical Study|Theoretical Modeling|New Method Development|Field Study / Observation,0.081,162.0,133.0,102.4,195.5,0.6,0.5,5,2
+4,dominant_data_type,6,Clinical / Patient Data|Metabolomic|Multi-omics|Ecological / Environmental|Simulation / Model Output|Other,0.152,304.0,267.2,229.0,285.5,0.0,0.0,5,2
+4,research_focus_scale,4,Other|Population|Tissue / Organ|Circuit / Network,0.10400000000000001,208.00000000000003,187.6,280.8,275.5,1.0,0.0,5,2
+4,disease_mention,4,Autoimmune / Inflammatory Disease|Cardiovascular Disease|Neurodegenerative Disease|Infectious Disease,0.17049999999999998,340.99999999999994,427.4,402.8,346.5,0.0,0.0,5,2
+4,sample_size,3,Medium Cohort (50-1000 subjects)|Single Subject / Case Study|Large Cohort / Population-scale (>1000 subjects),0.11750000000000001,235.00000000000003,330.2,402.6,250.5,0.0,0.0,5,2
+4,research_goal,3,Quantifying a parameter|Evaluating/Comparing approaches|Testing a hypothesis,0.1605,321.0,136.0,130.6,256.5,0.0,0.0,5,2
+4,word_count,5,50|450|400|100|350,0.12449999999999999,248.99999999999997,167.2,760.0,194.0,2.0,1.5,5,2
+3,primary_research_area,10,Biochemistry|Biophysics|Pharmacology and Toxicology|Epidemiology|Structural Biology|Evolutionary Biology|Genetics|Developmental Biology|Cell Biology|Microbiology,0.157,314.0,342.4,286.6,318.2,1.0,0.4,5,5
+3,model_organism,9,Arabidopsis thaliana|Caenorhabditis elegans|In Silico / Computational|Zebrafish|Escherichia coli|Saccharomyces cerevisiae|Other|Drosophila melanogaster|Other Invertebrate,0.17350000000000002,347.00000000000006,492.2,336.2,367.2,0.0,0.0,5,5
+3,experimental_approach,5,Review / Meta-analysis|Clinical Study|Theoretical Modeling|New Method Development|Field Study / Observation,0.081,162.0,133.0,107.4,209.0,0.2,0.2,5,5
+3,dominant_data_type,6,Clinical / Patient Data|Metabolomic|Multi-omics|Ecological / Environmental|Simulation / Model Output|Other,0.152,304.0,267.2,237.6,288.2,0.0,0.0,5,5
+3,research_focus_scale,4,Other|Population|Tissue / Organ|Circuit / Network,0.10400000000000001,208.00000000000003,187.6,262.0,263.2,1.0,0.0,5,5
+3,disease_mention,4,Autoimmune / Inflammatory Disease|Cardiovascular Disease|Neurodegenerative Disease|Infectious Disease,0.17049999999999998,340.99999999999994,427.4,413.2,343.2,0.0,0.0,5,5
+3,sample_size,3,Medium Cohort (50-1000 subjects)|Single Subject / Case Study|Large Cohort / Population-scale (>1000 subjects),0.11750000000000001,235.00000000000003,330.2,387.2,256.0,0.0,0.0,5,5
+3,research_goal,3,Quantifying a parameter|Evaluating/Comparing approaches|Testing a hypothesis,0.1605,321.0,136.0,128.4,264.6,0.0,0.4,5,5
+3,word_count,5,50|450|400|100|350,0.12449999999999999,248.99999999999997,167.2,653.4,217.4,2.0,0.4,5,5

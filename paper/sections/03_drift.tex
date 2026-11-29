@@ -1,0 +1,97 @@
+\section{Attribute drift in Private Evolution}
+\label{sec:drift}
+
+\paragraph{Setup.}
+\emph{Datasets.} bioRxiv abstracts and OpenReview reviews, with \maple{}'s
+splits, metadata schemas and AIM tables (\cref{tab:datasets}).
+\emph{Attributes.} The metadata attributes of \maple{} (bioRxiv: 8, OpenReview:
+12) and the word count, binned as in \maple{} ($\mathrm{round}(w/50) \cdot 50$).
+\emph{Measurement.} After every round we label the $K = 2{,}000$ survivors and
+the real test texts with the same annotator and compute, per attribute, the JSD
+between the two label histograms. The word count is measured, not labelled.
+\emph{Annotator.} Qwen2.5-7B-Instruct with a fixed prompt
+\tbd{+ second annotator, \cref{sec:exp-annotator}}.
+\emph{Blind set} (k-NN $\kappa$ on the round-0 pool, \cref{sec:background}):
+bioRxiv word count, sample size, dominant data type; OpenReview word count
+(0.05), primary weakness (0.12), primary strength (0.14).
+\emph{Runs.} \augpe{} and \maple{} with the \stvote{}, $\eps \in \{1, 2, 4, \infty\}$,
+\maple{}'s number of rounds per $\eps$, 5 seeds each.
+
+\begin{table}[t]
+  \caption{Datasets. \tbd{fill from MAPLE and pe\_data.py.}}
+  \label{tab:datasets}
+  \centering\small
+  \resizebox{\columnwidth}{!}{%
+  \begin{tabular}{lrrrr}
+    \toprule
+    dataset & private & test & attributes & rounds $T$ at $\eps = 1/2/4/\infty$ \\
+    \midrule
+    bioRxiv    & \tbd{28k} & 2,000 & 8 + length & 2 / 4 / 4 / 9 \\
+    OpenReview & 8,396 & 2,798 & 12 + length & 2 / 4 / 4 / 9 \\
+    \bottomrule
+  \end{tabular}}
+\end{table}
+
+\paragraph{Finding 1: blind attributes drift, and length most of all.}
+\Cref{fig:drift-eps} shows the mean JSD of the blind attributes per round under
+the \stvote{}. After the first round it rises at every $\eps$ on bioRxiv
+(\maple{}, $\eps = 4$: \tbd{0.18} at round 1 to 0.28 at round 4) and at
+$\eps \in \{2, 4\}$ on OpenReview (0.19 to 0.25 at $\eps = 4$). Length carries most
+of it: on bioRxiv the word-count JSD goes from 0.21 to 0.49 in \maple{} and from
+0.41 to 0.63 in \augpe{}; on OpenReview from 0.23 to 0.41. The synthetic texts get
+longer (bioRxiv, \maple{}: 186 words at round 0, 364 at round 4; real: 221).
+\cl{OpenReview eps = 1 has 2 rounds and falls overall (0.193 to 0.179); state it.}
+
+\paragraph{Finding 2: the drift comes from the vote, not from noise or prompts.}
+At $\eps = \infty$ the vote has no noise and the drift remains (bioRxiv blind JSD
+0.18 to 0.29 over 9 rounds); at matched rounds noise makes it faster (round 4:
+0.25 at $\eps = \infty$, 0.28 at $\eps = 4$). \augpe{}, whose prompts carry no
+metadata, drifts like \maple{} (\cref{tab:attr-change}): the four bioRxiv
+attributes that rise most under \maple{} are the four that fare worst under
+\augpe{} (Spearman 0.88 over the 9 attributes, $p = 0.002$).
+A single vote already shows the mechanism: in \augpe{}, the first selection from
+the initial pool, before any rewriting, improves every labelled attribute and
+worsens length (+0.090 JSD).
+
+\paragraph{Finding 3: attributes the vote sees drift more slowly, but can drift.}
+On OpenReview the mean JSD of the non-blind attributes also rises in every arm,
+toward a plateau at $\eps = \infty$ (novelty 0.16 to 0.30, contribution type 0.14
+to 0.24). Style attributes measured from the text (mean word length, passive
+voice, rate of numbers, hedging) sit 0.12--0.28 JSD from the real texts at every
+round under both votes: they are stuck rather than drifting.
+\kh{Keep Finding 3 in the main text or move it to the appendix? It weakens the ``blind only'' story but makes it honest.}
+
+\begin{figure}[t]
+  \centering
+  \includegraphics[width=\linewidth]{ft-results-2026-11-16/drift_by_eps.pdf}
+  \caption{\tbd{To be remade with both datasets.} Mean JSD of the blind
+    attributes per round, \maple{} on bioRxiv, \stvote{} vs.\ \ftvote{}, at each
+    $\eps$; mean and 95\% interval over 5 seeds.}
+  \label{fig:drift-eps}
+\end{figure}
+
+\begin{table}[t]
+  \caption{Change of the per-attribute JSD from round 0 to the last round
+    (bioRxiv, \stvote{}, mean of 5 seeds; $\pm$: 95\% interval, paired by seed).
+    Labels: Qwen2.5-7B, except word count (measured). \tbd{second annotator}}
+  \label{tab:attr-change}
+  \centering\small
+  \setlength{\tabcolsep}{4pt}
+  \resizebox{\columnwidth}{!}{%
+  \begin{tabular}{lrrr}
+    \toprule
+    attribute & \augpe{} $\eps{=}4$ & \maple{} $\eps{=}4$ & \maple{} $\eps{=}\infty$ \\
+    \midrule
+    word count (blind)         & $+0.225$ & $+0.274$ & $+0.251$ \\
+    dominant data type (blind) & $-0.006$ & $+0.058$ & $+0.073$ \\
+    research goal              & $+0.042$ & $+0.028$ & $+0.016$ \\
+    experimental approach      & $-0.040$ & $+0.033$ & $+0.030$ \\
+    sample size (blind)        & $-0.114$ & $-0.030$ & $-0.059$ \\
+    research area              & $-0.142$ & $+0.011$ & $+0.009$ \\
+    model organism             & $-0.173$ & $-0.049$ & $-0.040$ \\
+    research focus scale       & $-0.113$ & $-0.001$ & $+0.003$ \\
+    disease mention            & $-0.190$ & $-0.039$ & $-0.044$ \\
+    \bottomrule
+  \end{tabular}}
+\end{table}
+\cl{Add the $\pm$ columns from figures/results-2026-11-17 (an.py) or move them to the appendix.}

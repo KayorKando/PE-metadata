@@ -1,0 +1,34 @@
+\section{Related work}
+\label{sec:related}
+% Organize by idea, not paper by paper. Only verified citations; \cneed marks the rest.
+
+\paragraph{Private Evolution.}
+PE \citep{lin2024pe} and its text version \augpe{} \citep{xie2024augpe} generate
+DP synthetic data with API access only; \maple{} \citep{chien2026maple} improves
+the start with DP metadata. Later work changes the vote or the selection: a
+weighted top-$Q$ vote for very small private sets (WASP) \cneed, metadata fields
+added to the distance (SelPE) \cneed, federated variants (PrE-Text, POPri)
+\cneed. A convergence analysis of PE \cneed{} (Private Evolution Converges,
+NeurIPS 2025) assumes the vote space is the space in which the data should
+match. We show what happens to the directions that this space does not resolve,
+and our fixes are orthogonal to these changes.
+
+\paragraph{DP fine-tuning.}
+DP-SGD \citep{abadi2016dpsgd} fine-tuning of a generator is the main alternative
+\cneed{} (Yue et al.\ 2023). \kh{Advisor 11/17: compare the compute of the ft vote with a DP-SGD setting (ACTG-ARL).}
+
+\paragraph{Evaluating synthetic text.}
+MAUVE \citep{pillutla2021mauve} compares two text distributions through
+quantized embeddings; its value depends on the feature model. We show that
+when the features are those that select the data, the score is not held out.
+Metadata JSD, as reported by \maple{}, is closer to what we measure.
+
+\paragraph{Training on generated data.}
+Repeated training on model output loses the tails of the distribution
+\citep{shumailov2023curse}. PE is a different loop (selection by private data,
+no training) but shares the pull toward the generator's habits.
+
+\paragraph{Metric learning.}
+Our vote encoder follows the observation that classification with a normalized
+softmax is a strong baseline for distance-based retrieval
+\citep{zhai2019classification}.

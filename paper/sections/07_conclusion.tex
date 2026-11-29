@@ -1,0 +1,21 @@
+\section{Limitations and conclusion}
+\label{sec:conclusion}
+
+\paragraph{Limitations.}
+(i) Until the second annotator is in, every semantic-attribute number uses
+the same LLM to train the \ftvote{} and to evaluate it; length and the
+independent MAUVE are the only annotator-free evidence.
+(ii) Two datasets, both scientific text, and one generator (Qwen2.5-7B).
+(iii) Settings of the \ftvote{} (learning rate, epochs) were chosen with
+private validation texts; \tbd{show that validation on the synthetic pool picks
+the same settings}.
+(iv) The \ftvote{} needs a GPU for a few minutes per run; the quota does not.
+(v) Attributes the annotator schema does not name (style) are not fixed by
+either method.
+
+\paragraph{Conclusion.}
+The vote of Private Evolution keeps the synthetic text close to the private
+text only in the directions its embedding resolves. Everything else, most
+visibly length, drifts toward the generator's own habits, and a score computed
+in the same embedding does not notice. Giving the vote an embedding that
+separates the attributes we care about stops the drift at no privacy cost.

@@ -1,0 +1,43 @@
+% Required by ICML 2027; neither counts toward the 8 pages. No acknowledgements in the blind version.
+
+\section*{AI Use Statement}
+% ICML 2027 policy: https://icml.cc/Conferences/2027/UseOfGenerativeAIByAuthors
+% Disclose substantive use (ideas, code, data, analysis, figures, literature, drafting); routine editing is exempt.
+% Say how outputs were verified. AI inside the method must also be described in the main text.
+% Every sentence below must be true when we submit: edit it to match what was actually done.
+
+\paragraph{AI as part of the method.}
+Language models are components of the pipeline we study and are described in
+\cref{sec:background,sec:drift} and \cref{app:details}. Qwen2.5-7B-Instruct,
+served with vLLM, generates and rewrites the synthetic texts in every PE run
+and labels the attributes of the synthetic and the test texts. The DP metadata
+tables and the test-set labels released with \maple{} were produced by
+Gemini-2.5-flash-lite. \tbd{Claude Haiku 5.5 serves as a second, independent
+annotator (\cref{sec:exp-annotator}). Llama-3.1-8B is the model of the
+in-context-learning evaluation.} Prompts and inference settings are given in
+\cref{app:details}; the agreement between annotators is reported in
+\cref{app:annotator}.
+
+\paragraph{AI assistance in the research and the writing.}
+We used an AI assistant (Claude, Anthropic) to implement and debug experiment
+code (evaluation and cluster scripts, unit tests); to analyse results
+(summary statistics, paired confidence intervals, figures); to search and
+summarize related work; to discuss experimental controls and the framing of
+the paper; and to draft parts of the manuscript, which the authors then
+rewrote. \kh{Add any other tools (Copilot, ChatGPT, Cursor, ...) and co-authors' use.}
+The research question and the proposed fixes were developed by the authors;
+suggestions from the assistant were treated as exploratory input and adopted
+only after the authors checked them. \kh{Confirm this matches how the ideas came about.}
+The authors reviewed and tested all code (our next-token-prediction
+evaluation reproduces the numbers of \maple{}'s released script), recomputed
+every reported number from the raw run files, retrieved every reference from
+its source and checked it, and take full responsibility for the content of
+this paper.
+
+\section*{Impact Statement}
+This paper studies how to generate synthetic text with differential privacy
+guarantees. Better attribute fidelity at the same privacy budget makes
+synthetic data more useful as a substitute for sensitive text, which can
+reduce the need to share the original records. The guarantees hold only for
+the voting step and the DP metadata; the donated examples and any public data
+used are outside them, as in prior PE work.

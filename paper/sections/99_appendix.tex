@@ -1,0 +1,31 @@
+\section{Experimental details}
+\label{app:details}
+\tbd{Privacy accounting per $\eps$ (zCDP split 0.1 AIM / 0.9 PE, $\sigma$ per
+round); OpenReview $T = 4$ with $\sigma$ rescaled to keep $\rho_{\mathrm{PE}}$;
+annotator prompts; word-count binning; compute (Nano5, H100).}
+
+\section{The fine-tuned vote: training and privacy}
+\label{app:ft}
+\tbd{Training details; validation $\kappa$ per attribute on the pool; why the
+training is post-processing; embedder seeds; ftt5 learning rates
+(2e-5: $\kappa$ 0.668, 5e-5: 0.737, 1e-4: 0.769; BiomedBERT 0.791).}
+
+\section{Per-attribute results}
+\label{app:attrs}
+\tbd{bioRxiv and OpenReview, all rounds, all arms (figures/results-2026-11-17/attr\_start\_end,
+figures/openreview-results-2026-11-20/fig2).}
+
+\section{MAUVE details}
+\label{app:mauve}
+\tbd{Length-matched GPT-2 MAUVE is confounded by sample size (corr with $\log n$
+$-0.84$); OpenReview form mismatch (bold, headings); format cleaning.}
+
+\section{Next-token prediction details}
+\label{app:ntp}
+\tbd{Three protocols; per-position accuracy; tail vs.\ head; MAPLE's
+\texttt{is\_decoder} note.}
+
+\section{Annotator agreement}
+\label{app:annotator}
+\tbd{Qwen vs.\ Gemini (CSV labels) on real test texts; Qwen vs.\ second
+annotator; inherited vs.\ re-annotated labels over rounds.}

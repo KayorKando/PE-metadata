@@ -1,0 +1,90 @@
+%%%%%%%% PE-metadata paper, ICML 2027 (abstract 2027-01-14, paper 2027-01-22, AoE) %%%%%%%%
+% Built on the official ICML 2027 style files (icml2027.zip, checked byte for byte on 2026-11-25).
+% The unmodified example paper is in template/ for reference. Never edit icml2027.sty / icml2027.bst.
+% Compile: latexmk -pdf main.tex
+
+\documentclass{article}
+
+\usepackage{microtype}
+\usepackage{graphicx}
+\usepackage{subcaption}
+\usepackage{booktabs}
+\usepackage{multirow}
+\usepackage{hyperref}
+\newcommand{\theHalgorithm}{\arabic{algorithm}}
+
+% Blind review version. Camera-ready: \usepackage[accepted]{icml2027}
+\usepackage{icml2027}
+
+\usepackage{amsmath}
+\usepackage{amssymb}
+\usepackage{mathtools}
+\usepackage{amsthm}
+\usepackage[capitalize,noabbrev]{cleveref}
+
+\theoremstyle{plain}
+\newtheorem{proposition}{Proposition}
+\theoremstyle{definition}
+\newtheorem{definition}{Definition}
+
+% Draft notes. Switch to [disable] before submission (or delete all notes).
+\usepackage[textsize=tiny]{todonotes}
+\newcommand{\kh}[1]{\todo[color=blue!20]{KH: #1}}          % Kando
+\newcommand{\cl}[1]{\todo[color=orange!25]{Claude: #1}}    % Claude
+\newcommand{\tbd}[1]{\textcolor{red}{[#1]}}                % missing number / result in the text
+\newcommand{\cneed}{\textcolor{red}{[CITATION NEEDED]}}    % citation not yet verified
+
+% Terms. Change a name here, not in the text.
+\newcommand{\vote}{vote}
+\newcommand{\stvote}{sentence-T5 vote}
+\newcommand{\ftvote}{fine-tuned vote}
+\newcommand{\augpe}{Aug-PE}
+\newcommand{\maple}{MAPLE}
+\newcommand{\jsd}{\mathrm{JSD}}
+\newcommand{\eps}{\varepsilon}
+
+\graphicspath{{../figures/}{../talks/2026-11-24/figs/}}
+
+\icmltitlerunning{What the Vote Cannot See: Attribute Drift in Private Evolution}
+
+\begin{document}
+
+\twocolumn[
+  % Title candidates (pick one):
+  %   What the Vote Cannot See: Attribute Drift in Private Evolution
+  %   Private Evolution Keeps Only What Its Vote Can See
+  %   Attribute Drift in Private Evolution, and a Free Fix
+  \icmltitle{What the Vote Cannot See: Attribute Drift in Private Evolution}
+
+  \begin{icmlauthorlist}
+    \icmlauthor{Kando Hsieh}{ntu}
+  \end{icmlauthorlist}
+  \icmlaffiliation{ntu}{National Taiwan University, Taipei, Taiwan}
+  \icmlcorrespondingauthor{Kando Hsieh}{TBD}
+
+  \icmlkeywords{Differential Privacy, Synthetic Data, Private Evolution, Large Language Models}
+  \vskip 0.3in
+]
+
+\printAffiliationsAndNotice{}
+
+\input{sections/00_abstract}
+\input{sections/01_intro}
+\input{sections/02_background}
+\input{sections/03_drift}
+\input{sections/04_fixes}
+\input{sections/05_experiments}
+\input{sections/06_related}
+\input{sections/07_conclusion}
+
+\input{sections/90_statements}
+
+\bibliography{refs}
+\bibliographystyle{icml2027}
+
+\newpage
+\appendix
+\onecolumn
+\input{sections/99_appendix}
+
+\end{document}

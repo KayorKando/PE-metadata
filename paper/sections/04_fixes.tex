@@ -1,0 +1,57 @@
+\section{Two fixes at no extra privacy cost}
+\label{sec:fixes}
+
+Both fixes change only what happens to synthetic text; neither reads private
+data, so both are post-processing of a DP release and leave $\eps$ unchanged.
+
+\subsection{A fine-tuned vote embedding}
+\label{sec:ftvote}
+
+\paragraph{Training data.} Before the first vote, we label a sample of the
+round-0 synthetic pool with the annotator (the same LLM call that produces the
+metadata labels in \cref{sec:drift}). In \maple{} the pool is generated from DP
+metadata and donated examples; in \augpe{} from a fixed prompt. Neither step
+reads private text.
+\kh{Donated examples: they come from the validation split in MAPLE. State that they are treated as public, as in MAPLE.}
+
+\paragraph{Model.} A domain encoder (bioRxiv: BiomedBERT \citep{gu2021biomedbert};
+OpenReview: SciBERT \citep{beltagy2019scibert}) with one linear head per
+attribute, trained with the normalized-softmax loss of
+\citet{zhai2019classification}: embeddings and class weights are
+$\ell_2$-normalized and the logits are scaled cosine similarities. The vote then
+uses the normalized embedding in place of sentence-T5. A classification loss on
+normalized features makes classes separable by distance, which is what a
+nearest-neighbour vote needs, and adds no hyperparameter that trades the
+attributes against the text content. \tbd{epochs, learning rate, temperature,
+sample size; wall time 2.6 min on one H100.}
+\cl{Say why not contrastive / triplet: Zhai \& Wu show classification with normalized softmax matches them; one sentence.}
+
+\paragraph{Which attributes.} All content attributes of the schema (bioRxiv 8,
+OpenReview 12); the word count is not a training target. That the word-count
+drift still disappears (\cref{sec:exp-ft}) shows the effect is not limited to
+the trained labels. Ablation: adding a word-count head (\cref{sec:exp-ablation}).
+
+\subsection{A quota at the selection step}
+\label{sec:quota}
+
+For users who cannot fine-tune an encoder, we keep the vote and change the
+selection. We merge the value combinations of the blind attributes into at most
+30 cells $c$ and give each cell a quota
+\[
+  K_c = \mathrm{round}\big(K \cdot [(1-\lambda)\, r_c + \lambda\, \hat p_c]\big),
+\]
+where $r_c$ is the cell's share among the top-$K$ candidates of the noisy vote,
+$\hat p_c$ its share in the DP metadata table, and $\lambda \in [0, 1]$. Inside
+each cell, candidates are taken in order of their noisy counts; unused quota is
+passed on to the other cells (water-filling). $\lambda = 0$ is plain top-$K$
+selection; $\lambda = 1$ fixes the cell shares to the DP target. The cell of a
+candidate is read from its text by an annotator (an LLM call or a small
+classifier). Since $\hat p$ is already DP and the cells are read from synthetic
+text, the quota costs no privacy budget.
+\cl{Check the formula against quota\_pe.py (rounding, water-filling order, survivors kept in the pool).}
+
+\paragraph{Limit of the quota.} $\hat p$ lives in the label space of the
+annotator that built the DP table (Gemini in \maple{}). If the loop annotator
+reads the same text differently, the quota pulls toward a shifted target; we
+see this for sample size on bioRxiv and primary strength on OpenReview
+(\cref{sec:exp-quota}).

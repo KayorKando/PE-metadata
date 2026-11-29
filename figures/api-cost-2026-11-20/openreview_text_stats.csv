@@ -1,0 +1,9 @@
+scope,run_rounds,texts,unique_texts,words_per_text,chars_per_text
+"all rounds, all eps",330,660000,,414.2,2979.6
+"round 0, all eps",55,110000,37549,289.9,2024.3
+"last round, all eps",55,110000,107818,473.3,3433.3
+"round 0 + last round, all eps",110,220000,142938,381.6,2728.8
+"middle rounds, all eps",220,440000,,430.5,3105.0
+"eps 4, round 0",25,50000,18543,289.7,2027.7
+"eps 4, last round",25,50000,49050,462.9,3365.8
+"eps 4, all rounds",150,300000,,400.8,2893.6
