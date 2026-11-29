@@ -10,7 +10,7 @@
 # GROUP_BY: run (1 run per job), lam (1 job per vote embedding x lambda), all (1 job per vote embedding).
 # Other settings: ANNOTATOR (classifier), EPS (4.0), TIME per job (02:00:00; a run took ~45 min on the lab GPU,
 # runs of a job go in parallel), CPUS_PER_RUN (8), MEM_PER_RUN (64, GB), PARTITION (normal), EXTRA (quota_pe.py flags).
-# VOTE_EMBS: t5, ft, fts<N> (ft embedder seed N), ftt5 (fine-tuned sentence-t5); see nano5_lib.sh.
+# VOTE_EMBS: t5, ft, ftwc (ft + word-count head), fts<N> (ft embedder seed N), ftt5 (fine-tuned sentence-t5); see nano5_lib.sh.
 # OpenReview: export PE_DATASET=openreview first (data root /work/$USER/PE-openreview, see openreview/README.md); use
 # ANNOTATOR=qwen for lambda > 0 (Qwen labels in the loop, no classifier). AFTER may list several jobs: AFTER=<id1>:<id2>.
 # Runs land in $PE_DATA/quota_sweep/eps$EPS/<annotator>[-<vemb>]/lam*/, lambda = 0 in maple[-<vemb>]/. Finished runs

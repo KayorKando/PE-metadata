@@ -59,3 +59,26 @@ Per seed in `$PE_DATA/augpe/eps4.0/seed<s>/`: `pool.csv`, `prior.csv`, `prior_me
 Summary (`summarize_augpe.py`): `DRIFT.md`, `drift_curves.png`, `drift_attrs.png`, and the data behind them:
 `drift_runs.csv` (every run x round), `drift_rounds.csv` (mean / sd / n), `drift_change.csv` (round 0 → last,
 paired by seed, 95% t-interval).
+
+## Ablation: Aug-PE + fine-tuned vote, without MAPLE's initialization (advisor, 2026-11-24)
+
+Same Aug-PE, only the vote embedding changes. The embedder must not come from MAPLE's pool (made from AIM
+metadata), so each seed trains its own on **its own round-0 pool** (Aug-PE's fixed prompt, no private data, no
+metadata) with Qwen labels. Both arms start from the same 14,000 texts (`--pool_from` copies the t5 run's
+`pool.csv`, `prior.csv`, `prior_metrics.json`, `qwen_cache.csv`) and differ only in the vote. MAUVE stays on
+sentence-t5. Per seed, on one GPU (`nano5_augpe.sbatch`, `VOTE_EMB=ft`):
+
+1. `reannotate/annotate_qwen.py` on `augpe/eps4.0/seed<s>/pool.csv` → `vote_embedding/augpe-eps4.0/seed<s>/pool_qwen.csv`
+2. `vote_embedding/train_embedder.py` (normsoftmax; the pool has no prompt metadata, so the 70/15/15 split is by
+   text) → `vote_embedding/augpe-eps4.0/seed<s>/normsoftmax/`
+3. `augpe/augpe_pe.py --vote_emb ft --vote_emb_path ... --pool_from augpe/eps4.0/seed<s>` → `augpe-ft/eps4.0/seed<s>/`
+
+```bash
+VOTE_EMB=ft bash augpe/nano5_augpe_submit.sh            # needs the t5 runs' pool.csv; 5 GPUs, 4 h limit
+# OpenReview: export PE_DATASET=openreview; VOTE_EMB=ft TIME=06:00:00 bash augpe/nano5_augpe_submit.sh
+python augpe/summarize_augpe.py --augpe_root /work/$USER/PE-metadata/augpe-ft/eps4.0 \
+  --maple_root /work/$USER/PE-metadata/quota_sweep/eps4.0/maple
+```
+
+Steps already done are skipped, so rerunning after a TIMEOUT resumes. Disk: one embedder per seed (~0.42 GB each);
+after the runs finish they are only needed to reproduce the vote.

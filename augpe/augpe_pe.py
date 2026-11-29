@@ -26,6 +26,14 @@ is class-conditional: the round-0 pool has (L + 1) K_g texts per PE.LABEL_ID g (
 pe_data.num_sample_per_id), private reviews vote only for candidates of their own label id, K_g survivors are kept
 per id, and variations inherit the id. eps -> (T, sigma) from that main_experiment.sh (eps 4: T = 9, sigma = 3.001).
 
+Vote embedding (--vote_emb): t5 (default, MAPLE's Aug-PE) or ft, the ablation "Aug-PE + fine-tuned vote embedding,
+without MAPLE's initialization" (advisor, 2026-11-24). For ft the embedder must not come from MAPLE's AIM-metadata
+pool: it is trained per seed on this run's own round-0 pool with Qwen labels (augpe/nano5_augpe.sbatch, VOTE_EMB=ft:
+annotate_qwen.py -> train_embedder.py), and --vote_emb_path points to it. The private texts and the candidates are
+then embedded with it for the vote; MAUVE stays on sentence-t5. --pool_from <t5 run dir of the same seed> copies its
+round-0 pool, prior.csv, prior_metrics.json and qwen_cache.csv (before any vote, so they do not depend on the vote
+embedding): both arms start from the same 14,000 texts and differ only in the vote.
+
 Output in --out: pool.csv (round-0 pool), prior.csv, prior_metrics.json, round_<t>.csv (text, vote, eval_<attr>),
 metrics.jsonl, qwen_cache.csv, config.json, DONE. Resumable after the last finished round.
 mauve_rescore.py works on these run dirs (--root $PE_DATA/augpe/eps4.0 --runs "seed*").
@@ -37,6 +45,7 @@ import argparse
 import importlib.util
 import json
 import os
+import shutil
 import sys
 import time
 from pathlib import Path
@@ -108,7 +117,13 @@ def main():
     p.add_argument("--model_id", default="Qwen/Qwen2.5-7B-Instruct")
     p.add_argument("--gpu_mem", type=float, default=0.5, help="vLLM gpu_memory_utilization; the rest is sentence-t5")
     p.add_argument("--emb_batch", type=int, default=32)
+    p.add_argument("--vote_emb", default="t5", choices=["t5", "ft"], help="embedding of the vote (MAUVE: always t5)")
+    p.add_argument("--vote_emb_path", default=None, help="ft: embedder dir trained on this run's own round-0 pool")
+    p.add_argument("--pool_from", default=None,
+                   help="run dir to copy pool.csv, prior.csv, prior_metrics.json, qwen_cache.csv from (if absent)")
     args = p.parse_args()
+    if args.vote_emb == "ft" and not args.vote_emb_path:
+        p.error("--vote_emb ft needs --vote_emb_path (an embedder trained on this run's round-0 pool)")
     from quota_sweep.quota_pe import load_blind
     args.blind = load_blind(args.blind, args.blind_json)
     pe_data.check_data_root()
@@ -118,6 +133,13 @@ def main():
     sigma = args.noise if args.noise is not None else sigma
     out = Path(args.out)
     out.mkdir(parents=True, exist_ok=True)
+    if args.pool_from:
+        src = Path(args.pool_from)
+        if not (src / "pool.csv").exists():
+            raise SystemExit(f"--pool_from: no {src / 'pool.csv'}")
+        for f in ("pool.csv", "prior.csv", "prior_metrics.json", "qwen_cache.csv"):
+            if (src / f).exists() and not (out / f).exists():
+                shutil.copy2(src / f, out / f)
     (out / "config.json").write_text(json.dumps({**vars(args), "method": "augpe", "dataset": DATASET, "T": T,
                                                  "sigma": sigma}, indent=2))
     data_root = Path(os.environ.get("PE_DATA", "."))
@@ -142,8 +164,13 @@ def main():
     sp = SamplingParams(temperature=1.0, top_p=0.95, max_tokens=1024)   # MAPLE PE.py defaults
     ann = make_annotator("qwen", args.maple_dir, llm=llm, model=args.model_id)
     ann.load_cache(out / "qwen_cache.csv")
-    emb = Embedder(args.emb_batch)
+    emb = Embedder(args.emb_batch)          # sentence-t5: MAUVE always; the vote too with --vote_emb t5
     compute_mauve = load_mauve(args.maple_dir)
+    vemb = None
+    if args.vote_emb == "ft":
+        from vote_embedding.embedder import FTEmbedder
+        vemb = FTEmbedder(args.vote_emb_path, batch=args.emb_batch, cache_dir=str(data_root / "cache"))
+        print(f"vote embedding: {vemb.name} from {args.vote_emb_path}", flush=True)
 
     def chat(messages):
         return tok.apply_chat_template(messages, tokenize=False, add_generation_prompt=True)
@@ -156,8 +183,11 @@ def main():
     priv_groups = priv[LABEL_ID].to_numpy() if CLASS_CONDITIONAL else None
     k_per_class = pe_data.num_sample_per_id(priv_groups, args.K) if CLASS_CONDITIONAL else None
     group = [LABEL_ID] if CLASS_CONDITIONAL else []          # columns a text carries besides "text"
-    X_priv = embed(priv["text"].astype(str).tolist(), "sentence-t5-base", 1024, batch_size=args.emb_batch,
-                   cache_dir=str(data_root / "cache"))
+    if vemb is None:
+        X_priv = embed(priv["text"].astype(str).tolist(), "sentence-t5-base", 1024, batch_size=args.emb_batch,
+                       cache_dir=str(data_root / "cache"))
+    else:
+        X_priv = vemb(priv["text"].astype(str).tolist())      # cached under $PE_DATA/cache, per embedder
     test = pd.read_csv(test_path)
     ref = {a: test[f"ref_{a}"].astype(str).to_numpy() for a in ATTRS}
     gem = clean_labels(test, CONTENT)
@@ -214,7 +244,8 @@ def main():
             var["text"] = generate([chat(var_prompt({}, s, [])) for s in var["text"].astype(str)])
             cand = pd.concat([survivors, var], ignore_index=True)
         cand = cand[cand["text"].notna() & (cand["text"].astype(str).str.strip() != "")].reset_index(drop=True)
-        Xc = emb(cand["text"].astype(str).tolist())
+        ctexts = cand["text"].astype(str).tolist()
+        Xc = emb(ctexts) if vemb is None else vemb.encode(ctexts)[0]     # vote features
         cand_groups = cand[LABEL_ID].to_numpy() if CLASS_CONDITIONAL else None
         hist = pe_data.class_vote(X_priv, priv_groups, Xc, cand_groups)
         noise = rng.normal(size=args.K * (args.L + 1))   # fixed length: same stream whatever len(cand) is
@@ -230,7 +261,8 @@ def main():
         for a in ATTRS:
             sel_df[f"eval_{a}"] = ev[a]
         m = dict(round=t, n_candidates=len(cand), mean_vote=float(hist[sel].mean()),
-                 mauve=float(compute_mauve(p_features=X_test, q_features=Xc[sel]).mauve))
+                 mauve=float(compute_mauve(p_features=X_test, q_features=(
+                     Xc[sel] if vemb is None else emb(sel_df["text"].astype(str).tolist()))).mauve))
         m.update(round_metrics(ev, ref, gem, prior_lab, args.blind))
         m["seconds"] = round(time.time() - t0, 1)
         sel_df.to_csv(out / f"round_{t}.csv", index=False)

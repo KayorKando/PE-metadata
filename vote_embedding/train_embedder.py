@@ -21,8 +21,14 @@ Both arms: loss = sum over attributes of the mean cross-entropy over rows with a
 Training: stage 1 = heads only (backbone frozen), 1 epoch, lr 1e-3 (random proxies barely move
 at 2e-5). Stage 2 = all parameters, backbone lr 2e-5, heads lr 10x, AdamW wd 0.01, 10% warmup,
 3 epochs, batch 32, max_len 512, clip 1.0, bf16; best epoch by mean val kappa (nearest proxy /
-argmax prediction). Split = re-annotating's group_split (70/15/15 by prompt group), seed 0.
-No class weighting. word_count is not a target (left to the quota).
+argmax prediction). Split = re-annotating's group_split (70/15/15 by prompt group), seed 0. A pool without
+requested-metadata columns (Aug-PE's round 0: one fixed prompt) is split by text (identical texts stay together).
+No class weighting. word_count is not a target (left to the quota), except with --word_count:
+ablation "all attributes + word count" (advisor, 2026-11-24): one more proxy head on the measured word count of
+the pool text, MAPLE's binning round(words / 50) * 50 (blindness.schema.word_count_bin, the bins of jsd_word_count);
+bins absent from the training split get no proxy, as for the other attributes; the best epoch is then picked by the
+mean val kappa over the content attributes + word_count. The encoder reads at most max_len tokens, so bins beyond
+~max_len tokens are told apart only by content (the log prints the share of truncated texts).
 
 Privacy: trains on the round-0 synthetic pool + Qwen labels only (post-processing of DP output).
 Private texts are evaluation only (check_embedding.py) and must not be used to pick settings.
@@ -30,7 +36,7 @@ Private texts are evaluation only (check_embedding.py) and must not be used to p
 Example:
     python vote_embedding/train_embedder.py --loss normsoftmax \
       --pool_qwen $PE_DATA/reannotate/eps4.0/pool_qwen.csv
-    # -> $PE_DATA/vote_embedding/eps4.0/normsoftmax/
+    # -> $PE_DATA/vote_embedding/eps4.0/normsoftmax/   (--word_count: .../normsoftmax-wc/)
 """
 import argparse
 import json
@@ -48,7 +54,7 @@ from sklearn.metrics import cohen_kappa_score
 
 REPO = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPO))
-from blindness.schema import SCHEMA  # noqa: E402
+from blindness.schema import SCHEMA, word_count_bin  # noqa: E402
 from pe_data import FT_BACKBONE  # noqa: E402
 from reannotate.train_classifier import (FineTuned, HF_MODELS, REQUESTED_COLS,  # noqa: E402
                                          group_keys, group_split, labels_from_map)
@@ -380,16 +386,24 @@ def main():
     p.add_argument("--head_lr_mult", type=float, default=10.0)
     p.add_argument("--batch_size", type=int, default=32)
     p.add_argument("--max_len", type=int, default=512)
+    p.add_argument("--word_count", action="store_true",
+                   help="ablation: also train a head on the measured word count (MAPLE bins, round(words/50)*50)")
     args = p.parse_args()
-    out = Path(args.out or Path(os.environ.get("PE_DATA", ".")) / "vote_embedding" / f"eps{args.eps}" / args.loss)
+    attrs = ATTRS + (["word_count"] if args.word_count else [])
+    default_dir = args.loss + ("-wc" if args.word_count else "")
+    out = Path(args.out or Path(os.environ.get("PE_DATA", ".")) / "vote_embedding" / f"eps{args.eps}" / default_dir)
 
     t0 = time.time()
     pool = pd.read_csv(args.pool_qwen)
     lab = labels_from_map(pool)
-    groups = group_keys(pool, [c for c in REQUESTED_COLS if c in pool])
+    if args.word_count:
+        lab["word_count"] = word_count_bin(pool["text"])   # measured on the text; never missing
+    req = [c for c in REQUESTED_COLS if c in pool]
+    # Aug-PE pools carry no prompt metadata: one group per distinct text instead of one group for everything
+    groups = group_keys(pool, req) if req else pool["text"].astype(str).to_numpy()
     tr, va, te = group_split(groups, args.seed)
     # classes absent from the training split get no proxy (as FineTuned)
-    classes = {a: sorted(set(v for v in lab[a][tr] if v is not None)) for a in ATTRS}
+    classes = {a: sorted(set(v for v in lab[a][tr] if v is not None)) for a in attrs}
     Y_tr, Y_va = encode_labels(lab, tr, classes), encode_labels(lab, va, classes)
 
     dev = "cuda" if torch.cuda.is_available() else "cpu"
@@ -408,7 +422,8 @@ def main():
     hist.update(share_over_max_len=over, train_seconds=round(time.time() - t0, 1),
                 n_train=len(tr), n_val=len(va), n_test=len(te))
     config = {"loss": args.loss, "sigma": args.sigma, "max_len": args.max_len, "base_model": args.model,
-              "attributes": ATTRS, "seed": args.seed, "split": "group_split(70/15/15)",
+              "attributes": attrs, **({"word_count": True} if args.word_count else {}), "seed": args.seed,
+              "split": "group_split(70/15/15)" + ("" if req else " by text"),
               "pool_qwen": str(args.pool_qwen), **{k: getattr(args, k) for k in
                                                    ("stage1_epochs", "stage1_lr", "epochs", "lr", "head_lr_mult",
                                                     "batch_size")}}

@@ -2,7 +2,7 @@
 #SBATCH --job-name=ntp
 #SBATCH --account=acd115132
 #SBATCH --partition=normal
-#SBATCH --time=03:00:00
+#SBATCH --time=06:00:00
 #SBATCH --nodes=1
 #SBATCH --ntasks-per-node=1
 #SBATCH --gres=gpu:1
@@ -14,6 +14,7 @@
 # Setup once on the login node: bash downstream/nano5_ntp_setup.sh      Details: downstream/README.md
 # From the repo root:
 #   sbatch --gres=gpu:4 --cpus-per-task=32 --mem=192G downstream/nano5_ntp.sbatch      # eps 4.0, everything, 4 shards
+# One training takes about 4.5 minutes on an H100; eps 4.0 with everything is about 270 trainings (20 GPU-hours).
 #   SOURCES=maple RUNS_GLOB="maple/lam0 maple-ft/lam0" ROUNDS=last VARIANTS=full TRAIN_SEEDS="43 44" sbatch ...   # noise
 #   EPS=2.0 SOURCES=maple sbatch downstream/nano5_ntp.sbatch
 # Settings (environment):

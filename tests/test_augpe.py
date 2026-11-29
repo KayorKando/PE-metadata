@@ -162,6 +162,51 @@ def test_tiny_run_and_resume(stubbed):
     assert [r["round"] for r in rows2] == [0, 1, 2] and (out / "DONE").exists()
 
 
+class FakeFT:
+    """Stand-in for vote_embedding.embedder.FTEmbedder: other features than the t5 stub, records its inputs."""
+    seen = []
+
+    def __init__(self, path, batch=64, device=None, cache_dir=None, log_overflow=True):
+        self.name, self.path = "ft-fake", path
+
+    def encode(self, texts):
+        FakeFT.seen.append(len(texts))
+        return np.stack([_h("ft:" + t) for t in texts]), {}
+
+    def __call__(self, texts):
+        return self.encode(texts)[0]
+
+
+def test_ft_vote_from_the_t5_pool(stubbed, monkeypatch):
+    """Ablation Aug-PE + ft vote: --pool_from reuses the t5 run's pool / prior (no new pool), the vote uses the ft
+    embedder for private texts and candidates, MAUVE stays on t5, config records the vote."""
+    import vote_embedding.embedder as VE
+    tmp, ann = stubbed
+    run_main(tmp, "--T", "1")                                       # the t5 run: makes pool.csv, prior.csv
+    t5 = tmp / "run"
+    monkeypatch.setattr(VE, "FTEmbedder", FakeFT)
+    FakeLLM.calls, FakeFT.seen = [], []
+    run_main(tmp, "--T", "1", "--out", str(tmp / "run_ft"), "--vote_emb", "ft", "--vote_emb_path", "emb",
+             "--pool_from", str(t5))
+    ft = tmp / "run_ft"
+    assert FakeLLM.calls == [20]                                    # no pool generated: only round-1 variations
+    for f in ("pool.csv", "prior.csv", "prior_metrics.json"):
+        assert (ft / f).read_bytes() == (t5 / f).read_bytes()
+    assert FakeFT.seen == [40, 30, 30]                              # private set, round-0 and round-1 candidates
+    cfg = json.loads((ft / "config.json").read_text())
+    assert cfg["vote_emb"] == "ft" and cfg["pool_from"] == str(t5)
+    r0_t5, r0_ft = pd.read_csv(t5 / "round_0.csv"), pd.read_csv(ft / "round_0.csv")
+    assert set(r0_ft.text) <= set(pd.read_csv(t5 / "pool.csv").text) and len(r0_ft) == 10
+    assert set(r0_ft.text) != set(r0_t5.text) or not np.allclose(r0_ft.vote, r0_t5.vote)   # another vote
+    assert (ft / "DONE").exists()
+
+
+def test_ft_vote_needs_an_embedder(stubbed):
+    tmp, _ = stubbed
+    with pytest.raises(SystemExit):
+        run_main(tmp, "--vote_emb", "ft")
+
+
 def test_eps_settings_match_maple_augpe():
     assert augpe_pe.EPS_SETTINGS["4.0"] == (9, 3.214362874574832)
     assert augpe_pe.EPS_SETTINGS["inf"][1] == 0.0
@@ -246,6 +291,40 @@ def test_submit_and_job(tmp_path):
     for p in py:
         s = p[p.index("--seed") + 1]
         assert p[p.index("--out") + 1].endswith(f"augpe/eps4.0/seed{s}") and p[p.index("--eps") + 1] == "4.0"
+
+
+def test_submit_and_job_ft_vote(tmp_path):
+    """VOTE_EMB=ft: augpe-ft/ tree, 4 h; per seed on its own GPU: Qwen labels of the t5 pool -> embedder -> Aug-PE."""
+    env, log = stubs(tmp_path)
+    env = {**env, "VOTE_EMB": "ft", "SEEDS": "0 1"}
+    r = subprocess.run(["bash", "augpe/nano5_augpe_submit.sh"], cwd=REPO, env=env, capture_output=True, text=True)
+    assert r.returncode != 0 and "pool.csv" in r.stdout and not log.exists()      # no t5 pool yet
+    for s in (0, 1):
+        d = tmp_path / "work" / "augpe" / "eps4.0" / f"seed{s}"
+        d.mkdir(parents=True)
+        (d / "pool.csv").write_text("text\nx\n")
+    r = subprocess.run(["bash", "augpe/nano5_augpe_submit.sh"], cwd=REPO, env=env, capture_output=True, text=True)
+    assert r.returncode == 0, r.stdout + r.stderr
+    (c,) = [l for l in log.read_text().splitlines() if l.startswith("SBATCH")]
+    assert "--job-name=augpe-ft-eps4.0" in c and "--gres=gpu:2" in c and "--time=04:00:00" in c
+    log.write_text("")
+    e = {**env, "CUDA_VISIBLE_DEVICES": "3,6", "SLURM_JOB_ID": "42", "SLURM_CPUS_PER_TASK": "16",
+         "SLURM_SUBMIT_DIR": str(REPO), "FT_PYTHON": "python"}
+    j = subprocess.run(["bash", "augpe/nano5_augpe.sbatch"], cwd=REPO, env=e, capture_output=True, text=True)
+    assert j.returncode == 0, j.stdout + j.stderr
+    calls = [l.split() for l in log.read_text().splitlines() if l.startswith("PY")]
+    w = str(tmp_path / "work")
+    for s, gpu in (("0", "CUDA=3"), ("1", "CUDA=6")):
+        mine = [c for c in calls if c[1] == gpu]
+        assert [c[2] for c in mine] == ["reannotate/annotate_qwen.py", "vote_embedding/train_embedder.py",
+                                        "augpe/augpe_pe.py"]                       # in this order, on one GPU
+        ann, tr, pe = mine
+        assert ann[ann.index("--csv") + 1] == f"{w}/augpe/eps4.0/seed{s}/pool.csv"
+        ve = f"{w}/vote_embedding/augpe-eps4.0/seed{s}"
+        assert ann[ann.index("--out") + 1] == f"{ve}/pool_qwen.csv" and tr[tr.index("--out") + 1] == f"{ve}/normsoftmax"
+        assert pe[pe.index("--out") + 1] == f"{w}/augpe-ft/eps4.0/seed{s}"
+        assert pe[pe.index("--vote_emb_path") + 1] == f"{ve}/normsoftmax"
+        assert pe[pe.index("--pool_from") + 1] == f"{w}/augpe/eps4.0/seed{s}" and pe[pe.index("--seed") + 1] == s
 
 
 def test_submit_nothing_left_and_missing_input(tmp_path):

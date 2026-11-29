@@ -234,3 +234,72 @@ def test_check_embedding_end_to_end(bert, tmp_path, monkeypatch):
     assert set(ann.eval_set) == {"pool_test_vs_qwen", "private_sample_vs_qwen"} and set(ann.arm) == {"normsoftmax", "ce"}
     md = (out / "CHECK.md").read_text()
     assert "## 1. k-NN" in md and "## 3. Annotator" in md and (out / "knn_kappa.png").exists()
+
+
+# ---------------- ablation: --word_count (one more head on the measured word count) ----------------
+def test_train_embedder_word_count_head(bert, tmp_path, monkeypatch):
+    """--word_count adds a word_count head (MAPLE bins of the measured text length) after the content attributes;
+    the default run is unchanged (no word_count head, no word_count key in config.json)."""
+    import json
+    import pandas as pd
+    from blindness.schema import word_count_bin
+    from vote_embedding.embedder import FTEmbedder
+    from vote_embedding.train_embedder import ATTRS, main as train_main
+    rng = np.random.default_rng(0)
+    texts = random_texts(200, 3, lo=3, hi=180)
+    df = pd.DataFrame({"text": texts})
+    for a, c in BIORXIV_SCHEMA.items():
+        df["map_" + a] = rng.choice(c[:4], len(df))
+        df[a] = rng.choice(c[:3], len(df))                              # requested metadata -> prompt groups
+    df["word_count_requested"] = rng.choice([100, 200], len(df))
+    df.loc[::9, [f"map_{a}" for a in BIORXIV_SCHEMA]] = None          # missing annotations: word_count still known
+    pool = tmp_path / "pool.csv"
+    df.to_csv(pool, index=False)
+    monkeypatch.setenv("PE_DATA", str(tmp_path / "data"))
+    base = ["x", "--pool_qwen", str(pool), "--model", bert, "--epochs", "1", "--max_len", "32"]
+    monkeypatch.setattr("sys.argv", base + ["--word_count"])
+    train_main()
+    monkeypatch.setattr("sys.argv", base)
+    train_main()
+    root = tmp_path / "data" / "vote_embedding" / "eps4.0"
+    wc, plain = root / "normsoftmax-wc", root / "normsoftmax"                # default dirs
+    cfg_wc, cfg = (json.loads((d / "config.json").read_text()) for d in (wc, plain))
+    assert cfg_wc["attributes"] == ATTRS + ["word_count"] and cfg_wc["word_count"] is True
+    assert cfg["attributes"] == ATTRS and "word_count" not in cfg
+    _, heads, classes, _ = load(wc)
+    split = np.load(wc / "split.npz")
+    assert list(classes) == ATTRS + ["word_count"] and heads.attrs == list(classes)
+    assert set(classes["word_count"]) == set(word_count_bin(np.array(texts)[split["train"]]))
+    assert len(classes["word_count"]) >= 3
+    log = json.loads((wc / "train_log.json").read_text())
+    assert "word_count" in log["stage2"][0]["val_kappa"]                     # picks the epoch with it
+    assert "word_count" not in json.loads((plain / "train_log.json").read_text())["stage2"][0]["val_kappa"]
+    emb = FTEmbedder(wc, batch=8, device="cpu", log_overflow=False)
+    assert emb(texts[:5]).shape == (5, 768)
+    assert set(emb.predict(texts[:5])["word_count"]) <= set(classes["word_count"])
+
+
+def test_pool_without_prompt_metadata_splits_by_text(bert, tmp_path, monkeypatch):
+    """Aug-PE's round-0 pool has no requested-metadata columns: split by text, identical texts on one side."""
+    import json
+    import pandas as pd
+    from vote_embedding.train_embedder import main as train_main
+    rng = np.random.default_rng(1)
+    texts = random_texts(150, 5)
+    texts += texts[:30]                                              # duplicates
+    df = pd.DataFrame({"text": texts})
+    for a, c in BIORXIV_SCHEMA.items():
+        df["map_" + a] = rng.choice(c[:3], len(df))
+    df.to_csv(tmp_path / "pool.csv", index=False)
+    monkeypatch.setattr("sys.argv", ["x", "--pool_qwen", str(tmp_path / "pool.csv"), "--model", bert, "--epochs", "1",
+                                     "--max_len", "32", "--out", str(tmp_path / "ft")])
+    train_main()
+    cfg = json.loads((tmp_path / "ft" / "config.json").read_text())
+    assert cfg["split"] == "group_split(70/15/15) by text"
+    sp = np.load(tmp_path / "ft" / "split.npz")
+    part = np.empty(len(df), int)
+    for k, name in enumerate(("train", "val", "test")):
+        part[sp[name]] = k
+        assert len(sp[name]) > 0
+    for i in range(30):
+        assert part[i] == part[150 + i]

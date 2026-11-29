@@ -12,7 +12,17 @@ Featurizers (--model):
   Alibaba-NLP/gte-base-en-v1.5   [CLS] state, max 2048 tokens (the model takes 8192; OpenReview reviews stay
                         under ~1,600), trust_remote_code: the neutral encoder for OpenReview (no review-specific
                         encoder exists; not sentence-t5, the t5 vote, nor SciBERT, the ft backbone)
+  allenai/specter2_base [CLS] state, max 512 tokens: scientific-paper encoder (SPECTER2 base, no adapter). Built
+                        on SciBERT, so independent of the votes on bioRxiv only (OpenReview's ft backbone is SciBERT)
   other HF encoders     mean-pooled last hidden state, max 512 tokens (--pooling, --max_len override)
+
+--clean: strip markdown form from BOTH sides before featurizing (test set and survivors, the same function):
+headings (#), bold / italic markers (** __ *x*), list markers (-, *, +, 1.), horizontal rules, [text](url) links,
+inline code; then all whitespace (newlines included) becomes one space. Words are kept, including the bold labels
+("**Novelty:**" -> "Novelty:"). Tag gets "-clean". Why: OpenReview survivors are bold / headed far more often than
+real reviews from round 0 on (bold 55-74 % vs 12 %), and MAUVE then mostly measures form. Each scored round also
+logs the share of its texts with bold / headings / list markers before cleaning (bold_raw, heading_raw,
+bullets_raw) and after (bold_clean, ...: should be ~0).
 
 --length_match: before scoring, subsample each round's survivors so that their length distribution (50-word
 bins, as jsd_word_count) matches the test set's, then score; tag gets "-lenmatch". If the arms keep their
@@ -48,7 +58,36 @@ def tag_of(model):
 
 
 # encoders with their own pooling / context (by tag); anything else: mean pooling, 512 tokens
-ENCODERS = {"gte-base-en-v1.5": dict(pooling="cls", max_len=2048, trust_remote_code=True)}
+ENCODERS = {"gte-base-en-v1.5": dict(pooling="cls", max_len=2048, trust_remote_code=True),
+            "specter2_base": dict(pooling="cls", max_len=512)}
+
+# ---------------- --clean: markdown form, removed identically on both sides ----------------
+_MD_RULES = [
+    (re.compile(r"\[([^\]\n]+)\]\([^)\s]+\)"), r"\1"),                       # [text](url) -> text
+    (re.compile(r"(?m)^[ \t]*(?:[-*_][ \t]*){3,}$"), " "),                      # horizontal rules: ---, * * *
+    (re.compile(r"(?m)^[ \t]{0,3}#{1,6}[ \t]*"), ""),                           # heading markers
+    (re.compile(r"(?m)^[ \t]*(?:[-*+\u2022]|\d{1,2}[.)])[ \t]+"), ""),          # list markers at line start
+    (re.compile(r"(\*\*|__)(.+?)\1", re.S), r"\2"),                             # **bold**, __bold__
+    (re.compile(r"(?<![\w*])\*(?![\s*])([^*\n]+?)(?<![\s*])\*(?![\w*])"), r"\1"),  # *italic*
+    (re.compile(r"`([^`\n]*)`"), r"\1"),                                       # `code`
+    (re.compile(r"\*\*"), ""),                                                  # unpaired ** left over
+]
+
+
+def clean_markdown(text):
+    """Text without markdown form (see --clean); whitespace runs, newlines included, become one space."""
+    t = str(text)
+    for rx, rep in _MD_RULES:
+        t = rx.sub(rep, t)
+    return " ".join(t.split())
+
+
+def form_shares(texts):
+    """Share of texts with bold (**), a heading line (# ...) and a list-marker line; as text_stats.py (11/20)."""
+    n = max(len(texts), 1)
+    return {"bold": sum("**" in t for t in texts) / n,
+            "heading": sum(bool(re.search(r"(?m)^#+ ", t)) for t in texts) / n,
+            "bullets": sum(bool(re.search(r"(?m)^\s*[-*\d]+[.)]?\s", t)) for t in texts) / n}
 
 
 class Featurizer:
@@ -167,6 +206,7 @@ def main():
     p.add_argument("--last_only", action="store_true", help="only the last round of each run")
     p.add_argument("--batch", type=int, default=16)
     p.add_argument("--length_match", action="store_true", help="length-matched subsample of the survivors")
+    p.add_argument("--clean", action="store_true", help="strip markdown form from test set and survivors (tag -clean)")
     p.add_argument("--match_n", type=int, default=500, help="with --length_match: rows scored per round (all arms)")
     p.add_argument("--pooling", default=None, choices=["mean", "cls"], help="HF encoders: override the pooling")
     p.add_argument("--max_len", type=int, default=None, help="HF encoders: override the token limit")
@@ -178,7 +218,7 @@ def main():
         sys.exit(f"no run dirs with round_*.csv match {args.root}/{args.runs}")
     from quota_sweep.quota_pe import load_mauve
     compute_mauve = load_mauve(args.maple_dir)
-    tag = tag_of(args.model) + ("-lenmatch" if args.length_match else "")
+    tag = tag_of(args.model) + ("-clean" if args.clean else "") + ("-lenmatch" if args.length_match else "")
     key = f"mauve_{tag}"
     cache_dir = Path(os.environ.get("PE_DATA", ".")) / "cache"
 
@@ -199,7 +239,13 @@ def main():
         return
     feat = Featurizer(args.model, args.batch, pooling=args.pooling, max_len=args.max_len)
     test = pd.read_csv(args.test_ref)
-    X_test = cached(feat, test["text"].astype(str).tolist(), cache_dir)
+    test_texts = test["text"].astype(str).tolist()
+    if args.clean:
+        test_clean = [clean_markdown(t) for t in test_texts]
+        print("test set form, raw " + json.dumps({k: round(v, 4) for k, v in form_shares(test_texts).items()})
+              + ", cleaned " + json.dumps({k: round(v, 4) for k, v in form_shares(test_clean).items()}), flush=True)
+        test_texts = test_clean
+    X_test = cached(feat, test_texts, cache_dir)
     for d, t in todo:
         t0 = time.time()
         sel = pd.read_csv(d / f"round_{t}.csv")
@@ -212,7 +258,13 @@ def main():
                 idx = np.sort(np.random.default_rng(1000 + t).choice(idx, args.match_n, replace=False))
             sel = sel.iloc[idx].reset_index(drop=True)
             extra = {"test_mass_covered": covered, "n_matched": n_matched}
-        Xs = feat(sel["text"].astype(str).tolist())
+        texts = sel["text"].astype(str).tolist()
+        if args.clean:
+            raw = texts
+            texts = [clean_markdown(t) for t in raw]
+            extra.update({f"{k}_raw": round(v, 4) for k, v in form_shares(raw).items()})
+            extra.update({f"{k}_clean": round(v, 4) for k, v in form_shares(texts).items()})
+        Xs = feat(texts)
         v = float(compute_mauve(p_features=X_test, q_features=Xs).mauve)
         with open(d / f"{key}.jsonl", "a") as f:
             f.write(json.dumps({"round": t, key: v, "n": len(sel), **extra}) + "\n")

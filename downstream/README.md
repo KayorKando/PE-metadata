@@ -37,17 +37,17 @@ if 90 % of the texts reached 512 tokens, it would be about 10 of the 1,600 batch
 cd ~/PE-metadata && git pull
 bash downstream/nano5_ntp_setup.sh          # once: downloads bert-small (~120 MB), checks the env and the data
 
-# 1. sanity first (1 GPU, 20 trainings): t5 vote, ft vote, Aug-PE, real texts; last round; MAPLE's protocol only
+# 1. sanity first (1 GPU, 20 trainings, ~1.5 h): t5 vote, ft vote, Aug-PE, real texts; last round; MAPLE's protocol only
 SOURCES="maple augpe real" RUNS_GLOB="maple/lam0* maple-ft/lam0* seed*" ROUNDS=last VARIANTS=full \
-  sbatch --job-name=ntp-sanity --time=01:00:00 downstream/nano5_ntp.sbatch
+  sbatch --job-name=ntp-sanity --time=02:30:00 downstream/nano5_ntp.sbatch
 cat /work/$USER/PE-metadata/ntp/NTP.md      # when it is done; see "What to check first" below
 
 # 2. everything at eps 4: all arms, round 0 and last round, full + token-matched, real, pool (step 1 is not redone)
-sbatch --gres=gpu:4 --cpus-per-task=32 --mem=192G downstream/nano5_ntp.sbatch
+sbatch --gres=gpu:8 --cpus-per-task=64 --mem=384G --time=04:00:00 downstream/nano5_ntp.sbatch   # ~2.5 h on 8 GPUs
 
 # 3. noise of one number: two more training seeds for two runs
 SOURCES=maple RUNS_GLOB="maple/lam0 maple-ft/lam0" ROUNDS=last VARIANTS=full TRAIN_SEEDS="43 44" \
-  sbatch --job-name=ntp-noise --time=00:30:00 downstream/nano5_ntp.sbatch
+  sbatch --job-name=ntp-noise --time=00:45:00 downstream/nano5_ntp.sbatch
 
 # 4. other eps (t5 and ft vote; no Aug-PE runs there: that source is skipped)
 for e in 2.0 1.0 inf; do
@@ -70,8 +70,10 @@ One shard per GPU. A job that stops (time limit) is resumed by submitting the sa
 `result.json` is skipped. Progress: `/work/$USER/logs/<job name>-<jobid>.out`, per shard
 `/work/$USER/logs/ntp-<jobid>-shard<i>.log` (one line per training, with its seconds).
 
-Time: not measured yet. A training is 1,600 batches of bert-small plus 2,000 test texts; the sanity job prints the
-seconds per training, which gives the time of step 2 (about 270 trainings at ε 4).
+Time: about 4.5 minutes per training on one H100 (measured 2026-11-22: 265–267 s; 1,600 batches with a softmax over
+30,522 tokens, fp32). Step 2 is about 270 trainings at ε 4, so about 20 GPU-hours; each other ε is about 50 trainings
+(under 4 GPU-hours). Give a job enough `--time`: a job that hits its limit keeps what finished, but does not write
+the summary (run it by hand, below).
 
 ## What to check first (step 1)
 

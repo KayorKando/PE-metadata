@@ -19,7 +19,10 @@ Example:
     # quick check first: add --limit 20
 
 Output: the input CSV plus map_<attribute> columns (MAPLE's naming), and
-<out>.jsonl with one line per row (the cache).
+<out>.jsonl with one line per row (the cache). Each cache line also keeps the token counts the API
+reported for that row ("usage": prompt / output / thoughts, summed over retries); the run ends with
+the totals and their price (--price_in / --price_out, USD per 1M tokens; thinking is billed as output).
+Newer models think by default: --thinking_budget 0 (or the smallest the model takes) keeps output small.
 """
 import argparse
 import ast
@@ -55,18 +58,26 @@ def load_maple_prompt(maple_dir):
     return ns["annotate_features_prompt"]
 
 
-def make_caller(model, temperature, max_output_tokens):
+def make_caller(model, temperature, max_output_tokens, thinking_budget=None):
+    """-> call(prompt) returning (text, usage); usage = token counts of that request."""
     from google import genai
     from google.genai import types
     client = genai.Client(api_key=os.environ["GEMINI_API_KEY"])
     safety = [types.SafetySetting(category=c, threshold="BLOCK_NONE") for c in
               ["HARM_CATEGORY_HATE_SPEECH", "HARM_CATEGORY_HARASSMENT",
                "HARM_CATEGORY_DANGEROUS_CONTENT", "HARM_CATEGORY_SEXUALLY_EXPLICIT"]]
+    extra = {}
+    if thinking_budget is not None:
+        extra["thinking_config"] = types.ThinkingConfig(thinking_budget=thinking_budget)
     cfg = types.GenerateContentConfig(temperature=temperature, max_output_tokens=max_output_tokens,
-                                      safety_settings=safety)
+                                      safety_settings=safety, **extra)
 
     def call(prompt):
-        return client.models.generate_content(model=model, contents=prompt, config=cfg).text
+        r = client.models.generate_content(model=model, contents=prompt, config=cfg)
+        u = r.usage_metadata
+        usage = {"prompt": getattr(u, "prompt_token_count", None), "output": getattr(u, "candidates_token_count", None),
+                 "thoughts": getattr(u, "thoughts_token_count", None)} if u is not None else {}
+        return r.text, usage
     return call
 
 
@@ -76,15 +87,40 @@ def parse(text):
 
 
 def annotate_one(idx, text, prompt_fn, call, retries=6):
-    last = None
+    """call(prompt) -> text, or (text, usage dict); usage is summed over the attempts (failed parses cost too)."""
+    last, usage, out = None, {}, None
     for attempt in range(retries):
         try:
-            labels = parse(call(prompt_fn(text=text)))
-            return {"idx": idx, "labels": {a: labels.get(a) for a in ATTRS}}
+            res = call(prompt_fn(text=text))
+            if isinstance(res, tuple):
+                res, u = res
+                for k, v in (u or {}).items():
+                    usage[k] = usage.get(k, 0) + (v or 0)
+            labels = parse(res)
+            out = {"idx": idx, "labels": {a: labels.get(a) for a in ATTRS}}
+            break
         except Exception as e:  # rate limit, server error, bad JSON
             last = f"{type(e).__name__}: {str(e)[:200]}"
             time.sleep(min(60, 2 ** attempt) + random.random())
-    return {"idx": idx, "error": last}
+    out = out or {"idx": idx, "error": last}
+    if usage:
+        out["usage"] = usage
+    return out
+
+
+def usage_line(records, price_in, price_out):
+    """Token totals of cache records with usage, and their price in USD."""
+    tot, n = {"prompt": 0, "output": 0, "thoughts": 0}, 0
+    for r in records:
+        if r.get("usage"):
+            n += 1
+            for k in tot:
+                tot[k] += r["usage"].get(k, 0) or 0
+    if not n:
+        return "no token counts in the cache"
+    usd = tot["prompt"] / 1e6 * price_in + (tot["output"] + tot["thoughts"]) / 1e6 * price_out
+    return (f"tokens over {n} rows: input {tot['prompt']:,} ({tot['prompt'] / n:.0f}/row), output {tot['output']:,} "
+            f"({tot['output'] / n:.0f}/row), thinking {tot['thoughts']:,}; ${usd:.2f} at ${price_in}/${price_out} per 1M")
 
 
 def main(call=None):
@@ -98,12 +134,15 @@ def main(call=None):
     p.add_argument("--workers", type=int, default=16)
     p.add_argument("--limit", type=int, default=0, help="only the first N rows (for a quick check)")
     p.add_argument("--retry_errors", action="store_true", help="retry rows that failed in an earlier run")
+    p.add_argument("--thinking_budget", type=int, default=None, help="thinking tokens (unset: the model's default)")
+    p.add_argument("--price_in", type=float, default=0.10, help="USD per 1M input tokens (2.5-flash-lite)")
+    p.add_argument("--price_out", type=float, default=0.40, help="USD per 1M output + thinking tokens")
     args = p.parse_args()
 
     if call is None:
         if not os.environ.get("GEMINI_API_KEY"):
             sys.exit("set GEMINI_API_KEY first")
-        call = make_caller(args.model, args.temperature, args.max_output_tokens)
+        call = make_caller(args.model, args.temperature, args.max_output_tokens, args.thinking_budget)
     prompt_fn = load_maple_prompt(args.maple_dir)
 
     df = pd.read_csv(args.csv)
@@ -139,6 +178,7 @@ def main(call=None):
     res.to_csv(out, index=False)
     n_err = sum("error" in done.get(i, {"error": 1}) for i in range(len(df)))
     print(f"saved {out}  ({len(df) - n_err} ok, {n_err} failed; rerun with --retry_errors to retry failures)")
+    print(f"{args.model}: " + usage_line([done[i] for i in range(len(df)) if i in done], args.price_in, args.price_out))
 
 
 if __name__ == "__main__":

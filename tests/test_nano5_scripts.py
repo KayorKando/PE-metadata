@@ -120,3 +120,18 @@ def test_refuses_ft_without_embedder_and_too_many_gpus(tmp_path):
     r = subprocess.run(["bash", "quota_sweep/nano5_pe_submit.sh"], cwd=REPO, capture_output=True, text=True,
                        env=env_for(tmp_path, b, GROUP_BY="all", VOTE_EMBS="t5", LAMS="0 0.5 1", SEEDS="0 1 2"))
     assert r.returncode != 0 and "> 8 per node" in r.stdout and not log.exists()
+
+
+def test_ftwc_runs_use_the_word_count_embedder(tmp_path):
+    """Ablation 'all attributes + word count': VOTE_EMBS=ftwc -> maple-ftwc/ runs voting with normsoftmax-wc."""
+    b, log = stubs(tmp_path)
+    data(tmp_path / "work")
+    e = env_for(tmp_path, b, GROUP_BY="all", VOTE_EMBS="ftwc", LAMS="0", SEEDS="0 1", AFTER="778")
+    submit(e)
+    (c,) = sbatch_calls(log)
+    assert "--job-name=pe-ftwc" in c and c.split("RUNS=")[1] == "ftwc 0 0;ftwc 1 0"
+    runs = run_job(e, c.split("RUNS=")[1], "0,1", log, tmp_path)
+    assert sorted(runs) == ["maple-ftwc/lam0", "maple-ftwc/lam0_seed1"]
+    for _, py in runs.values():
+        assert py[py.index("--vote_emb_path") + 1].endswith("vote_embedding/eps4.0/normsoftmax-wc")
+        assert py[py.index("--loop_annotator") + 1] == "inherited"

@@ -220,6 +220,32 @@ def test_mauve_rescore(tmp_path, monkeypatch):
                        env={**__import__("os").environ, "CUDA_VISIBLE_DEVICES": ""})
     assert r.returncode == 0, r.stdout + r.stderr
     assert [json.loads(l)["round"] for l in (arun / "mauve_gpt2-tiny.jsonl").read_text().splitlines()] == [0, 1]
+    # --clean: new tag, both sides cleaned; markdown shares logged per round before / after cleaning
+    pd.DataFrame({"text": ["**Bold:** " + t for t in random_texts(8, 30)]}).to_csv(arun / "round_1.csv", index=False)
+    r = subprocess.run(cmd + ["--runs", "seed*", "--clean"], capture_output=True, text=True,
+                       env={**__import__("os").environ, "CUDA_VISIBLE_DEVICES": ""})
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert "test set form, raw" in r.stdout
+    lines = [json.loads(l) for l in (arun / "mauve_gpt2-tiny-clean.jsonl").read_text().splitlines()]
+    assert [l["round"] for l in lines] == [0, 1] and lines[0]["bold_raw"] == 0.0
+    assert lines[1]["bold_raw"] == 1.0 and lines[1]["bold_clean"] == 0.0
+    assert not [k for l in lines for k in l if k.startswith("mauve_") and k != "mauve_gpt2-tiny-clean"]
+
+
+def test_clean_markdown_keeps_words_and_strips_form():
+    from quota_sweep.mauve_rescore import clean_markdown, form_shares
+    s = ("## Summary\n**Novelty/Originality of Idea:** The paper proposes *a new* method for word_count.\n\n"
+         "- First point with __bold__ text\n* second point\n1. numbered item\n---\n"
+         "See [the code](https://x.y/z) and `foo_bar`. 2 * 3 = 6 and a*b*c stays.")
+    c = clean_markdown(s)
+    assert c == ("Summary Novelty/Originality of Idea: The paper proposes a new method for word_count. "
+                 "First point with bold text second point numbered item See the code and foo_bar. "
+                 "2 * 3 = 6 and a*b*c stays.")
+    assert form_shares([c]) == {"bold": 0.0, "heading": 0.0, "bullets": 0.0}
+    assert form_shares([s])["bold"] == 1.0 and form_shares([s])["heading"] == 1.0
+    plain = "We measured 12 samples.\nResults   differ."
+    assert clean_markdown(plain) == "We measured 12 samples. Results differ."       # plain text: whitespace only
+    assert clean_markdown(clean_markdown(s)) == c                                  # idempotent
 
 
 def test_gpt2_last_token_features_ignore_padding(tmp_path):

@@ -37,7 +37,7 @@ need MAPLE/biorxiv/biorxiv_train_metadata.csv            "(source 'real')"
 need round0/eps$EPS/pool.csv                             "(source 'pool')"
 need quota_sweep/eps$EPS                                 "(source 'maple': the PE runs)"
 need augpe/eps$EPS                                       "(source 'augpe'; skipped by the job if missing)"
-n=$(find "$PE_DATA/quota_sweep/eps$EPS" -mindepth 2 -maxdepth 2 -name DONE 2>/dev/null | wc -l)
+n=$(find "$PE_DATA/quota_sweep/eps$EPS" -mindepth 3 -maxdepth 3 -name DONE 2>/dev/null | wc -l)   # <arm>/<run>/DONE
 a=$(find "$PE_DATA/augpe/eps$EPS" -mindepth 2 -maxdepth 2 -name DONE 2>/dev/null | wc -l)
 echo "  finished PE runs at eps $EPS: $n (MAPLE tree), $a (Aug-PE)"
 echo "Then, from the repo root:  sbatch downstream/nano5_ntp.sbatch   (see downstream/README.md)"
