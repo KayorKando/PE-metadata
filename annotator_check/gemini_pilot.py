@@ -24,6 +24,8 @@ Steps:
          --out $PE_DATA/gemini_pilot/eps4.0/sample_gemini.csv          (--limit 20 first: access + token check)
   3. python annotator_check/gemini_pilot.py analyze --out $PE_DATA/gemini_pilot/eps4.0
      -> jsd.csv (per arm, seed, attribute, annotator), paired.csv, floor.csv, agreement.csv, PILOT.md
+Claude instead of Gemini (annotate_claude.py, same output format):
+  analyze --out <dir> --annotated sample_claude.csv --name claude
 """
 import argparse
 import json
@@ -41,7 +43,6 @@ from blindness.schema import DATASET, SCHEMA, clean_labels  # noqa: E402
 from vote_correction import MISSING, jsd  # noqa: E402
 
 CONTENT = list(SCHEMA)
-ANNOTATORS = ("qwen", "gemini")
 
 
 # ---------------- 1. sample ----------------
@@ -136,27 +137,29 @@ def kappa(a, b):
 def analyze(args):
     out = Path(args.out)
     meta = json.loads((out / "sample.json").read_text())
-    df = pd.read_csv(out / "sample_gemini.csv", keep_default_na=False, na_values=[""])
+    name = args.name                         # the second annotator: gemini (annotate_gemini.py) or claude
+    annotators = ("qwen", name)
+    df = pd.read_csv(out / args.annotated, keep_default_na=False, na_values=[""])
     blind = [a for a in meta["blind"] if a in CONTENT]
     other = [a for a in CONTENT if a not in blind]
     gem, failed = gemini_labels(df)
-    lab = {"gemini": gem, "qwen": {a: df[f"qwen_{a}"].astype(str).to_numpy().astype(object) for a in CONTENT}}
+    lab = {name: gem, "qwen": {a: df[f"qwen_{a}"].astype(str).to_numpy().astype(object) for a in CONTENT}}
     is_test = (df["kind"] == "test").to_numpy()
 
     # JSD per run, attribute, annotator
     recs = []
     for (arm, seed), g in df[~is_test].groupby(["arm", "seed"]):
         i = g.index.to_numpy()
-        for ann in ANNOTATORS:
+        for ann in annotators:
             for a in CONTENT:
                 recs.append({"arm": arm, "seed": int(seed), "annotator": ann, "attribute": a,
                              "jsd": jsd(lab[ann][a][i], lab[ann][a][is_test]),
                              "n": int(np.sum(lab[ann][a][i] != MISSING))})
     J = pd.DataFrame(recs)
-    for name, attrs in [("blind_mean", blind), ("other_mean", other), ("all_mean", CONTENT)]:
+    for mname, attrs in [("blind_mean", blind), ("other_mean", other), ("all_mean", CONTENT)]:
         if attrs:
             m = J[J.attribute.isin(attrs)].groupby(["arm", "seed", "annotator"], as_index=False)["jsd"].mean()
-            J = pd.concat([J, m.assign(attribute=name, n=np.nan)], ignore_index=True)
+            J = pd.concat([J, m.assign(attribute=mname, n=np.nan)], ignore_index=True)
     J.to_csv(out / "jsd.csv", index=False)
 
     # ft - t5 per seed
@@ -179,33 +182,33 @@ def analyze(args):
     for r in range(args.floor_splits):
         perm = rng.permutation(ti)
         h1, h2 = perm[: len(perm) // 2], perm[len(perm) // 2:]
-        for ann in ANNOTATORS:
+        for ann in annotators:
             for a in CONTENT:
                 F.append({"split": r, "annotator": ann, "attribute": a, "jsd": jsd(lab[ann][a][h1], lab[ann][a][h2])})
     F = pd.DataFrame(F).groupby(["annotator", "attribute"], as_index=False)["jsd"].mean()
     F.to_csv(out / "floor.csv", index=False)
 
-    # agreement: Gemini vs Qwen on each set; Gemini (ours) vs the labels shipped with the test CSV
+    # agreement: second annotator vs Qwen on each set; second annotator vs the labels shipped with the test CSV
     A = []
     sets = [("test", is_test)] + [(f"survivors {arm}", (df["arm"] == arm).to_numpy() & ~is_test) for arm in arms]
-    for name, msk in sets:
+    for sname, msk in sets:
         for a in CONTENT:
             k, n = kappa(gem[a][msk], lab["qwen"][a][msk])
-            A.append({"set": name, "pair": "gemini vs qwen", "attribute": a, "kappa": k, "n": n})
+            A.append({"set": sname, "pair": f"{name} vs qwen", "attribute": a, "kappa": k, "n": n})
     for a in CONTENT:
         if f"csv_{a}" in df:
             k, n = kappa(gem[a][is_test], df.loc[is_test, f"csv_{a}"].astype(str).to_numpy().astype(object))
-            A.append({"set": "test", "pair": "gemini vs csv labels", "attribute": a, "kappa": k, "n": n})
+            A.append({"set": "test", "pair": f"{name} vs csv labels", "attribute": a, "kappa": k, "n": n})
     A = pd.DataFrame(A)
     A.to_csv(out / "agreement.csv", index=False)
 
-    usage = usage_totals(out / "sample_gemini.csv.jsonl")
-    (out / "PILOT.md").write_text(report(meta, P, F, A, base, comp, blind, other, failed, is_test, usage, args))
+    usage = usage_totals(out / (args.annotated + ".jsonl"))
+    (out / "PILOT.md").write_text(report(meta, P, F, A, base, comp, blind, other, failed, is_test, usage, args, name))
     print((out / "PILOT.md").read_text())
 
 
 def usage_totals(cache):
-    """Token totals over the annotate_gemini.py cache (lines with a 'usage' field)."""
+    """Token totals over the annotate_gemini.py / annotate_claude.py cache (lines with a 'usage' field)."""
     tot, n = {}, 0
     if not Path(cache).exists():
         return None
@@ -234,47 +237,51 @@ def pm(m, h):
     return sgn(m) + ("" if _isnan(h) else f" ± {h:.3f}")
 
 
-def report(meta, P, F, A, base, comp, blind, other, failed, is_test, usage, args):
-    L = [f"# Gemini check, {meta['dataset']}: {comp} - {base}, last round", "",
+def report(meta, P, F, A, base, comp, blind, other, failed, is_test, usage, args, name="gemini"):
+    Name = name.capitalize()
+    L = [f"# {Name} check, {meta['dataset']}: {comp} - {base}, last round", "",
          f"Runs: {len(meta['runs'])} ({', '.join(sorted({r['arm'] for r in meta['runs']}))}; seeds "
          f"{sorted({r['seed'] for r in meta['runs']})}), {meta['n']} survivors each; test sample {meta['n_test']}. "
-         f"Failed Gemini calls: {int(failed[~is_test].sum())} survivors, {int(failed[is_test].sum())} test "
+         f"Failed {Name} calls: {int(failed[~is_test].sum())} survivors, {int(failed[is_test].sum())} test "
          f"(left out). Blind content attributes: {', '.join(blind) or 'none'}.", "",
          f"## 1. {comp} - {base} in JSD (negative = {comp} closer to real), mean over seeds ± 95 % CI", "",
-         f"| attribute | Qwen | Gemini | same sign | floor Qwen / Gemini |", "|---|---|---|---|---|"]
+         f"| attribute | Qwen | {Name} | same sign | floor Qwen / {Name} |", "|---|---|---|---|---|"]
     fl = {(r.annotator, r.attribute): r.jsd for r in F.itertuples()}
     order = blind + other + ["blind_mean", "other_mean", "all_mean"]
     for a in order:
         q = P[(P.annotator == "qwen") & (P.attribute == a)]
-        g = P[(P.annotator == "gemini") & (P.attribute == a)]
+        g = P[(P.annotator == name) & (P.attribute == a)]
         if q.empty or g.empty:
             continue
         q, g = q.iloc[0], g.iloc[0]
         same = "yes" if np.sign(q["mean"]) == np.sign(g["mean"]) else "**no**"
         star = " *" if a in blind else ""
-        floor = (f"{fl[('qwen', a)]:.3f} / {fl[('gemini', a)]:.3f}" if ("qwen", a) in fl else "")
+        floor = (f"{fl[('qwen', a)]:.3f} / {fl[(name, a)]:.3f}" if ("qwen", a) in fl else "")
         L.append(f"| {a}{star} | {pm(q['mean'], q['ci95'])} | {pm(g['mean'], g['ci95'])} | {same} | {floor} |")
     h = meta["n_test"] // 2
     L += ["", f"\\* blind. Floor: JSD between two random halves of the test sample ({h} / {meta['n_test'] - h}), mean "
           f"of {args.floor_splits} splits (both sides smaller than in the arms, so a little higher than their floor).", "",
-          "## 2. Agreement (Cohen's kappa)", "", "| attribute | " + " | ".join(
-              f"{s}" for s in A[A.pair == "gemini vs qwen"]["set"].unique()) + " | Gemini vs test CSV labels |",
-          "|---|" + "---|" * (A[A.pair == "gemini vs qwen"]["set"].nunique() + 1)]
+          f"## 2. Agreement (Cohen's kappa, {Name} vs Qwen per set)", "", "| attribute | " + " | ".join(
+              f"{s}" for s in A[A.pair == f"{name} vs qwen"]["set"].unique()) + f" | {Name} vs test CSV labels |",
+          "|---|" + "---|" * (A[A.pair == f"{name} vs qwen"]["set"].nunique() + 1)]
     for a in CONTENT:
-        cells = [num(r.kappa, 2) for r in A[(A.pair == "gemini vs qwen") & (A.attribute == a)].itertuples()]
-        c = A[(A.pair == "gemini vs csv labels") & (A.attribute == a)]
+        cells = [num(r.kappa, 2) for r in A[(A.pair == f"{name} vs qwen") & (A.attribute == a)].itertuples()]
+        c = A[(A.pair == f"{name} vs csv labels") & (A.attribute == a)]
         L.append(f"| {a} | " + " | ".join(cells) + f" | {num(c.iloc[0].kappa, 2) if len(c) else '—'} |")
-    L += ["", "Test CSV labels: MAPLE's Gemini labels (bioRxiv: same model and prompt, temperature 1.0, so this "
-          "is the run-to-run agreement); OpenReview: area and recommendation are the real fields, the others "
-          "MAPLE's labels from its own prompt.", ""]
+    same = ("same model and prompt, temperature 1.0, so this is the run-to-run agreement" if name == "gemini"
+            else f"a different annotator from {Name}, so this is cross-annotator agreement")
+    L += ["", f"Test CSV labels: MAPLE's Gemini labels (bioRxiv: {same}); OpenReview: area and recommendation are the "
+          "real fields, the others MAPLE's labels from its own prompt.", ""]
     if usage:
         n = usage["rows_with_usage"]
         pin, pout = usage.get("prompt", 0), usage.get("output", 0) + usage.get("thoughts", 0)
-        cost = pin / 1e6 * args.price_in + pout / 1e6 * args.price_out
+        cost = usage["usd"] if "usd" in usage else pin / 1e6 * args.price_in + pout / 1e6 * args.price_out
         L += ["## 3. Tokens", "",
               f"{n} texts: input {pin:,} ({pin / n:.0f} per call), output {usage.get('output', 0):,} "
               f"({usage.get('output', 0) / n:.0f} per call), thinking {usage.get('thoughts', 0):,}. "
-              f"At ${args.price_in} / ${args.price_out} per 1M: ${cost:.2f} (≈ NT${cost * 33:.0f}).", ""]
+              + (f"Cache reads {usage.get('cache_read', 0):,} of the input tokens. " if "cache_read" in usage else "")
+              + ("Price as billed (batch, cache): " if "usd" in usage else
+                 f"At ${args.price_in} / ${args.price_out} per 1M: ") + f"${cost:.2f} (≈ NT${cost * 33:.0f}).", ""]
     return "\n".join(L) + "\n"
 
 
@@ -292,6 +299,8 @@ def main(argv=None):
     a = sub.add_parser("analyze")
     a.add_argument("--out", required=True)
     a.add_argument("--floor_splits", type=int, default=20)
+    a.add_argument("--annotated", default="sample_gemini.csv", help="labelled sample in --out (map_<a> columns)")
+    a.add_argument("--name", default="gemini", help="second annotator's name in the outputs (gemini, claude)")
     a.add_argument("--price_in", type=float, default=0.10, help="USD per 1M input tokens (2.5-flash-lite)")
     a.add_argument("--price_out", type=float, default=0.40, help="USD per 1M output + thinking tokens")
     args = p.parse_args(argv)
