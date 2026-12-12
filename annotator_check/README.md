@@ -1,5 +1,10 @@
 # Second-annotator check (Gemini or Claude), small scale
 
+**Nano5 rule (2026-12-12): no Python on the login node.** Nano5 kills login-node work over 15 CPU minutes without
+warning (CPU minutes add up over threads and over a long-lived process), and repeated kills can suspend the account. Use
+the login node only for `git pull`, `sbatch`, reading logs and short file copies; run Python with sbatch / srun, or
+on the Mac when it needs internet. Ending a session also kills every process it started (tmux and nohup included).
+
 Advisor (2026-11-24): validate with the API at small scale first; rerun at full scale for the paper.
 
 Question: does ft − t5 on the content attributes keep its sign when Gemini (gemini-2.5-flash-lite, MAPLE's
@@ -10,7 +15,8 @@ Design, per dataset: ε 4, last round, t5 (`maple/`) vs ft (`maple-ft/`), seeds 
 1,000 test texts, ≈ 6,000 calls (both datasets ≈ 12,000 calls, ≈ NT$100 at the list price). Each row keeps its
 stored Qwen label, so both annotators score the same rows. Details in `gemini_pilot.py`.
 
-On the Nano5 **login node** (needs internet; compute nodes are offline):
+Historical: the pilot ran with Claude on the Mac instead (next section). These commands were written for the Nano5
+login node, which the rule at the top no longer allows: run them on the Mac.
 
 ```bash
 conda activate /work/$USER/envs/pe-metadata
@@ -85,67 +91,85 @@ agreement with Qwen and with the test CSV labels, section 3 the billed tokens an
 the full relabel (`claude/api-cost-estimate-2026-11-20.md` §7 in the project).
 
 
-## Full relabel on Nano5 (`claude_full.py`, 2026-12-10; workflow updated 2026-12-12)
+## Full relabel (`claude_full.py`, 2026-12-10; workflow changed 2026-12-12)
 
 After the pilot: every finished run (quota_sweep eps 4 / 2 / 1 / ∞, quota λ, ablations, Aug-PE), all survivors, the
-full test set. Everything runs on the Nano5 **login node** in bash: export and analyze need no internet, only
-`annotate_claude.py` talks to the API. Batches run on Anthropic's side: logging out does not stop them, and their
-results stay downloadable for 29 days after submission. Details at the top of `claude_full.py`.
+full test set. Batches run on Anthropic's side: closing the terminal does not stop them, and their results stay
+downloadable for 29 days after submission. Details at the top of `claude_full.py`.
 
 Scope: round 0 + last round of every run first (`first_last`, the paper's tables; ≈ USD 30–40 for both datasets at the
 pilot's price per text); the rounds in between (`middle`, drift curves) later if wanted. No text is paid twice: each
 export leaves out texts already exported, or labelled by the pilot. Model, prompt and settings are the pilot's.
 
-`annotator_check/nano5_claude_env.sh` sets everything up per shell: conda (`module load miniconda3/24.11.1`, Nano5
-has no conda without it), the dataset variables, the API key (typed once per shell, never stored), and four commands:
-`rl_export`, `rl <count|submit|status|fetch> [args]`, `rl_analyze`. Source it again after every new login.
+**Where each step runs.** Until 2026-12-12 every step ran as Python on the Nano5 login node; it was killed mid-run
+(most likely the 15-CPU-minute rule), and then every login of the account was cut within a minute. Now:
+- export and analyze (no internet, CPU work): a Nano5 compute node, `annotator_check/nano5_claude_full.sbatch`.
+  Nano5's queues refuse CPU-only jobs, so each job holds one GPU it does not use (time limit 1 h).
+- count, submit, status, fetch (internet): the Mac, `annotator_check/mac_claude_full.sh`. Its `pull` and `push` move
+  the files with one ssh login each (one OTP) and run only `tar` on Nano5.
+- the login node: `git pull`, `sbatch`, reading the job logs. No Python, no tmux, no loops over `squeue` / `hfsquota`.
 
-**0. Once, on the login node** (tmux recommended: `tmux new -s claude`, later `tmux a -t claude`)
+The Mac keeps a mirror of `/work/kando1014` in `~/pe-local` (as for the pilot). Arguments after the command go to
+`claude_full.py` (sbatch) or `annotate_claude.py` (Mac script). `TAG=middle|last|all` selects another export tag
+(default `first_last`) in both scripts.
+
+**0. Once**
 ```bash
+# Nano5 login node: the code (the env /work/$USER/envs/pe-metadata is the PE jobs' one; nothing to install)
 cd ~/PE-metadata && git pull
-source annotator_check/nano5_claude_env.sh biorxiv        # asks for the API key
-pip install -U anthropic "brotli>=1.2"                      # first time only
-python annotator_check/claude_ping.py                       # five [ok] lines, else stop here
+# Mac, repo root, the env of the pilot
+pip install -U anthropic "brotli>=1.2"                 # old Brotli breaks response decoding (shown as APIConnectionError)
+read -s ANTHROPIC_API_KEY && export ANTHROPIC_API_KEY   # typed, not in the shell history; once per terminal
+python annotator_check/claude_ping.py                   # five [ok] lines, else stop here
 ```
 
-**1. bioRxiv: export and price check**
+**1. bioRxiv: export (Nano5), price check (Mac)**
 ```bash
-rl_export          # ≈ 97 finished runs; tens of thousands of texts per eps, ~200k+ in total
-rl count           # free; last line "batch + cache (best case) ≈ USD ..." should be below ~25
+sbatch annotator_check/nano5_claude_full.sbatch export        # Nano5; log /work/$USER/logs/claude-full-<jobid>.out
+bash annotator_check/mac_claude_full.sh biorxiv pull          # Mac, after the log says "done"
+bash annotator_check/mac_claude_full.sh biorxiv count         # free; last line "batch + cache (best case) ≈ USD ..." below ~25
 ```
-Stop and ask if far fewer runs are found than expected, or the estimate is above USD 50.
+Stop and ask if far fewer runs are found than expected (≈ 97, listed in the job log), or the estimate is above USD 50.
 
-**2. bioRxiv: submit**
+**2. bioRxiv: submit (Mac)**
 ```bash
-rl submit --loop 30    # sends up to 190,000 requests, then every 30 min what fits under the queue limit, until all are sent
-rl status              # in another shell (source the env first) or later; last line: "N batches, N ended" = all done
+bash annotator_check/mac_claude_full.sh biorxiv submit --loop 30   # up to 190,000 requests, then every 30 min what fits under the queue limit
+bash annotator_check/mac_claude_full.sh biorxiv status             # another terminal, or later; "N batches, N ended" = all done
 ```
-Without `--loop`: `rl submit` sends one wave; run it again once `rl status` shows every batch ended. The queue limit
-(200,000 requests at the lowest tier, 300,000 / 500,000 at higher ones) is per API account: if the Console shows a
-higher tier, `rl submit --max_queue 290000` (or 490000) sends bioRxiv at once.
+`submit` runs under `caffeinate -i` (no idle sleep), but `--loop` still needs the lid open and the network for its
+waves. Without `--loop`: run `submit` again once `status` shows every batch ended. The queue limit (200,000 requests at
+the lowest tier, 300,000 / 500,000 at higher ones) is per API account: if the Console shows a higher tier,
+`submit --max_queue 290000` (or 490000) sends bioRxiv at once.
 
-**3. OpenReview: export and price check** (any time, e.g. while bioRxiv runs; these two do not use the queue)
+**3. OpenReview: export and price check** (any time, e.g. while bioRxiv runs; these do not use the queue)
 ```bash
-source annotator_check/nano5_claude_env.sh openreview      # sets PE_DATASET=openreview; never mix the two in one call
-rl_export          # ≈ 65 finished runs
-rl count
+PE_DATASET=openreview sbatch annotator_check/nano5_claude_full.sbatch export   # Nano5
+bash annotator_check/mac_claude_full.sh openreview pull                        # Mac
+bash annotator_check/mac_claude_full.sh openreview count
 ```
-Submit OpenReview only after `rl status` of bioRxiv shows every batch ended (the queue is shared): `rl submit --loop 30`.
+Submit OpenReview only after `status` of bioRxiv shows every batch ended (the queue is shared): `... openreview submit --loop 30`.
 
-**4. Each dataset: fetch, retry once, fetch, analyze** (after `source ... <dataset>`)
+**4. Each dataset: fetch, retry once, fetch, push (Mac); analyze (Nano5)**
 ```bash
-rl fetch                   # "N ok, M failed"; ~0.3 % failed (refusals on biology content) is expected
-rl submit --retry_errors   # resend the failed rows once; wait for rl status, then
-rl fetch
-rl_analyze                 # -> $OUT/analysis/REPORT.md and the CSVs behind it
-less $OUT/analysis/REPORT.md
+bash annotator_check/mac_claude_full.sh biorxiv fetch                  # "N ok, M failed"; ~0.3 % failed (refusals on biology content) is expected
+bash annotator_check/mac_claude_full.sh biorxiv submit --retry_errors  # resend the failed rows once; wait for status, then
+bash annotator_check/mac_claude_full.sh biorxiv fetch
+bash annotator_check/mac_claude_full.sh biorxiv push                   # labels + batch state -> Nano5 (overwrites Nano5's copies)
+sbatch annotator_check/nano5_claude_full.sbatch analyze                # Nano5 (OpenReview: PE_DATASET=openreview sbatch ...)
+less /work/$USER/PE-metadata/claude_full/analysis/REPORT.md            # OpenReview: /work/$USER/PE-openreview/...
 ```
 REPORT §1 must say "reproduces the loop's numbers" (Qwen JSD recomputed from the round CSVs = metrics.jsonl); if not,
 read `metrics_check.csv` before anything else.
 
-**5. Later, middle rounds** (optional): `source annotator_check/nano5_claude_env.sh biorxiv middle`, then
-`rl_export --eps 4.0 --families maple maple-ft 'augpe*'` (or no filter for all runs), `rl count`, `rl submit --loop 30`,
-`rl fetch`, `rl_analyze` (it reads every `claude_*.csv`, so first_last and middle together).
+**Batches already submitted from the login node** (before 2026-12-12): the first `pull` also copies their state
+(`claude_<tag>.csv.jsonl`, `claude_<tag>.csv.batches.json`) to the Mac, so `status` and `fetch` there pick them up and
+`submit` does not resend their rows. From then on the Mac's copy is the live one: run the API steps only on the Mac.
+A later `pull` never overwrites the Mac's state files (it says so when Nano5's copy differs).
+
+**5. Later, middle rounds** (optional): `TAG=middle sbatch annotator_check/nano5_claude_full.sbatch export --eps 4.0
+--families maple maple-ft 'augpe*'` (or no filter for all runs), then on the Mac `TAG=middle bash
+annotator_check/mac_claude_full.sh biorxiv pull`, `count`, `submit --loop 30`, `fetch`, `push` (each with `TAG=middle`),
+and `analyze` on Nano5 (it reads every `claude_*.csv`, so first_last and middle together).
 
 Reading `REPORT.md`: §1 the check above; §2 coverage; §3 every arm − base at the last round under both annotators with
 a verdict (both / Qwen only / Claude only / neither / opposite); §4 per attribute for ft − t5, Aug-PE + ft − Aug-PE and
