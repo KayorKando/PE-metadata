@@ -85,54 +85,69 @@ agreement with Qwen and with the test CSV labels, section 3 the billed tokens an
 the full relabel (`claude/api-cost-estimate-2026-11-20.md` §7 in the project).
 
 
-## Full relabel on Nano5 (`claude_full.py`, 2026-12-10)
+## Full relabel on Nano5 (`claude_full.py`, 2026-12-10; workflow updated 2026-12-12)
 
 After the pilot: every finished run (quota_sweep eps 4 / 2 / 1 / ∞, quota λ, ablations, Aug-PE), all survivors, the
-full test set. Everything runs on Nano5: export and analyze need no internet; only `annotate_claude.py` talks to the
-API, from the **login node**. Batches run on Anthropic's side, so logging out does not stop them; results stay
-downloadable for 29 days after submission. Details at the top of `claude_full.py`.
+full test set. Everything runs on the Nano5 **login node** in bash: export and analyze need no internet, only
+`annotate_claude.py` talks to the API. Batches run on Anthropic's side: logging out does not stop them, and their
+results stay downloadable for 29 days after submission. Details at the top of `claude_full.py`.
 
-Scope: `--rounds first_last` = round 0 + last round of every run (the paper's tables; ≈ USD 30–40 for both datasets
-at the pilot's price per text). `--rounds middle` later adds the rounds in between (drift curves; narrow it with
-`--eps 4.0 --families maple maple-ft 'augpe*'`). Each export leaves out texts already exported or labelled, so no text
-is paid twice. Prompt, model and settings are the pilot's (do not change them between waves).
+Scope: round 0 + last round of every run first (`first_last`, the paper's tables; ≈ USD 30–40 for both datasets at the
+pilot's price per text); the rounds in between (`middle`, drift curves) later if wanted. No text is paid twice: each
+export leaves out texts already exported, or labelled by the pilot. Model, prompt and settings are the pilot's.
 
-**0. Mac: commit and push; Nano5 login node: pull and check the API once**
+`annotator_check/nano5_claude_env.sh` sets everything up per shell: conda (`module load miniconda3/24.11.1`, Nano5
+has no conda without it), the dataset variables, the API key (typed once per shell, never stored), and four commands:
+`rl_export`, `rl <count|submit|status|fetch> [args]`, `rl_analyze`. Source it again after every new login.
+
+**0. Once, on the login node** (tmux recommended: `tmux new -s claude`, later `tmux a -t claude`)
 ```bash
-git pull && conda activate /work/$USER/envs/pe-metadata
-pip install -U anthropic "brotli>=1.2"                     # once
-read -s ANTHROPIC_API_KEY && export ANTHROPIC_API_KEY     # typed; only in this shell's environment
-python annotator_check/claude_ping.py                      # five [ok] lines
+cd ~/PE-metadata && git pull
+source annotator_check/nano5_claude_env.sh biorxiv        # asks for the API key
+pip install -U anthropic "brotli>=1.2"                      # first time only
+python annotator_check/claude_ping.py                       # five [ok] lines, else stop here
 ```
 
-**1. bioRxiv** (bash on Nano5: arrays expand as `"${A[@]}"`)
+**1. bioRxiv: export and price check**
 ```bash
-unset PE_DATASET; export PE_DATA=/work/$USER/PE-metadata; OUT=$PE_DATA/claude_full
-PILOT=$PE_DATA/annotator_pilot/eps4.0/sample_claude.csv    # only if the pilot output was pushed back; else drop it below
-python annotator_check/claude_full.py export --data $PE_DATA --out $OUT --rounds first_last --skip_labelled $PILOT
-A=(--csv $OUT/texts_first_last.csv --out $OUT/claude_first_last.csv --maple_dir $PE_DATA/MAPLE)
-python annotate_claude.py count  "${A[@]}"                 # free token count + cost estimate
-python annotate_claude.py submit "${A[@]}"                 # first wave (<= 190,000 requests still processing)
-python annotate_claude.py status "${A[@]}"                 # or the Console's Batches page; --csv not needed here
-python annotate_claude.py submit "${A[@]}"                 # next wave once the running batches ended (resumes)
-python annotate_claude.py fetch  "${A[@]}"                 # any time: fetches the ended batches
-python annotate_claude.py submit "${A[@]}" --retry_errors  # once, for failed rows; then fetch again
-python annotator_check/claude_full.py analyze --data $PE_DATA --out $OUT --labels $OUT/claude_*.csv $PILOT
+rl_export          # ≈ 97 finished runs; tens of thousands of texts per eps, ~200k+ in total
+rl count           # free; last line "batch + cache (best case) ≈ USD ..." should be below ~25
+```
+Stop and ask if far fewer runs are found than expected, or the estimate is above USD 50.
+
+**2. bioRxiv: submit**
+```bash
+rl submit --loop 30    # sends up to 190,000 requests, then every 30 min what fits under the queue limit, until all are sent
+rl status              # in another shell (source the env first) or later; last line: "N batches, N ended" = all done
+```
+Without `--loop`: `rl submit` sends one wave; run it again once `rl status` shows every batch ended. The queue limit
+(200,000 requests at the lowest tier, 300,000 / 500,000 at higher ones) is per API account: if the Console shows a
+higher tier, `rl submit --max_queue 290000` (or 490000) sends bioRxiv at once.
+
+**3. OpenReview: export and price check** (any time, e.g. while bioRxiv runs; these two do not use the queue)
+```bash
+source annotator_check/nano5_claude_env.sh openreview      # sets PE_DATASET=openreview; never mix the two in one call
+rl_export          # ≈ 65 finished runs
+rl count
+```
+Submit OpenReview only after `rl status` of bioRxiv shows every batch ended (the queue is shared): `rl submit --loop 30`.
+
+**4. Each dataset: fetch, retry once, fetch, analyze** (after `source ... <dataset>`)
+```bash
+rl fetch                   # "N ok, M failed"; ~0.3 % failed (refusals on biology content) is expected
+rl submit --retry_errors   # resend the failed rows once; wait for rl status, then
+rl fetch
+rl_analyze                 # -> $OUT/analysis/REPORT.md and the CSVs behind it
 less $OUT/analysis/REPORT.md
 ```
-Instead of submitting wave by wave: `submit ... --loop 30` resubmits every 30 min until every row is sent (keep the
-shell open, e.g. in tmux; Ctrl-C is safe, a rerun resumes). The queue limit (200,000 at the lowest tier) is per
-API account: run one dataset's waves at a time, or give each `--max_queue 95000`.
+REPORT §1 must say "reproduces the loop's numbers" (Qwen JSD recomputed from the round CSVs = metrics.jsonl); if not,
+read `metrics_check.csv` before anything else.
 
-**2. OpenReview**: the same with `export PE_DATASET=openreview PE_DATA=/work/$USER/PE-openreview`, `OUT` and
-`PILOT` as above, and no `--maple_dir` in `A`.
+**5. Later, middle rounds** (optional): `source annotator_check/nano5_claude_env.sh biorxiv middle`, then
+`rl_export --eps 4.0 --families maple maple-ft 'augpe*'` (or no filter for all runs), `rl count`, `rl submit --loop 30`,
+`rl fetch`, `rl_analyze` (it reads every `claude_*.csv`, so first_last and middle together).
 
-**3. Middle rounds** (optional): `export ... --rounds middle` (plus `--eps` / `--families` to narrow it), then the
-same commands with `texts_middle.csv` / `claude_middle.csv`; `analyze --labels $OUT/claude_*.csv` picks up both.
-
-Reading `REPORT.md`: §1 checks that the Qwen JSD recomputed from the round CSVs equals metrics.jsonl (if not, the
-labels, rounds or blind lists differ from the loop); §2 coverage; §3 every arm − base at the last round under both
-annotators with a verdict (both / Qwen only / Claude only / neither / opposite); §4 per attribute for ft − t5,
-Aug-PE + ft − Aug-PE and ftwc − ft; §5 eps-4 means over rounds; §6 kappa (test set: Claude vs Qwen, each vs the
-test-CSV labels; survivors: Claude vs Qwen); §7 floor on the full test set; §8 failed calls and the Qwen labels they
-concentrate on. The CSVs behind every table are in `$OUT/analysis/`.
+Reading `REPORT.md`: §1 the check above; §2 coverage; §3 every arm − base at the last round under both annotators with
+a verdict (both / Qwen only / Claude only / neither / opposite); §4 per attribute for ft − t5, Aug-PE + ft − Aug-PE and
+ftwc − ft; §5 eps-4 means over rounds; §6 kappa (test set: Claude vs Qwen, each vs the test-CSV labels; survivors:
+Claude vs Qwen); §7 floor on the full test set; §8 failed calls and the Qwen labels they concentrate on.
