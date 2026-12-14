@@ -278,7 +278,14 @@ def stub_bin(tmp_path, log):
     b = tmp_path / "bin"
     b.mkdir(exist_ok=True)
     stub = "#!/usr/bin/env bash\n"
-    for name, body in {"python": stub + f'echo "PY CUDA=$CUDA_VISIBLE_DEVICES OFFLINE=$HF_HUB_OFFLINE $*" >> {log}\n',
+    # python stub: one os.write per call. The shards run in parallel, and a bash echo of a long line can take several
+    # writes (1,024 bytes each on macOS), so two shards' lines came out mixed in one log.
+    py = (f"#!{sys.executable}\nimport os, sys\n"
+          "line = 'PY CUDA=%s OFFLINE=%s %s\\n' % (os.environ.get('CUDA_VISIBLE_DEVICES', ''), "
+          "os.environ.get('HF_HUB_OFFLINE', ''), ' '.join(sys.argv[1:]))\n"
+          f"fd = os.open({str(log)!r}, os.O_WRONLY | os.O_APPEND | os.O_CREAT)\n"
+          "os.write(fd, line.encode())\n")
+    for name, body in {"python": py,
                        "module": stub, "nvidia-smi": stub, "git": stub + "echo abc123\n", "conda": stub,
                        "hfsquota": stub}.items():
         (b / name).write_text(body)

@@ -30,7 +30,7 @@ get() {        # get <file> [optional]: one file of the repo into $DEST (resumed
   esac
   local size have
   size=$(curl -sIL "${auth[@]}" "$url" | tr -d '\r' | awk 'tolower($1) == "content-length:" {n = $2} END {print n}')
-  have=$(stat -c %s "$DEST/$1" 2>/dev/null || echo 0)
+  have=0; [ -f "$DEST/$1" ] && have=$(wc -c < "$DEST/$1" | tr -d ' ')     # not stat -c: GNU only, fails on macOS
   if [ -n "$size" ] && [ "$have" = "$size" ]; then echo "  have $1"; return 0; fi
   echo "  get  $1 ($(( ${size:-0} / 1000000 )) MB)"
   curl -fL --retry 5 -C - "${auth[@]}" -o "$DEST/$1" "$url"
