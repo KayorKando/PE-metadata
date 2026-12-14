@@ -127,3 +127,111 @@ $PE_DATA/ntp/
 equals MAPLE's `ntp_eval.py` formulas; the training loop ends with the same weights as `transformers.Trainer` called
 with MAPLE's arguments; token-matched subsets; run discovery, `last` round, shards, resuming; the summary's means,
 paired differences and groups; the job script.
+
+# Downstream: ICL autocomplete (inference only)
+
+`downstream/icl_autocomplete.py` asks: does an LLM continue a **real** test text better when its prompt holds texts
+from a synthetic set? A synthetic set helps only if it has texts close to each real text, so the gain reads how well
+the set covers the real data (diversity). Design: the advisor's sketch of 2026-11-24 (project doc
+`claude/advisor-notes-2026-11-24.md`, item 5). Summary: `downstream/summarize_icl.py`.
+
+| item | setting |
+|---|---|
+| query | first 64 tokens of a real test text (`PREFIX`; LLM tokens) |
+| target | the rest of the same text, at most 1,024 tokens (`CONT`): the full text for almost every abstract; texts with fewer than 32 target tokens are left out, the same texts for every row (`MIN_TEXT`: also the same texts across prefix lengths) |
+| demos | 2,048 text tokens per prompt (`BUDGET`), at most 512 per demo (`DEMO_MAX`), at most 16 demos (`K`). Every set gets the same amount of demo text (no length confound as in NTP), and most demos are whole texts: with a low cap long texts lose their endings and short ones do not, which would favour sets of short texts on the late part of the target. A set of short texts gets more demos (`demos` column) |
+| `retr` | the demos nearest to the query prefix (gte-base-en-v1.5 on the prefix only, never on the target; nearest demo last) |
+| `rand` | random demos of the same set (in-domain text without relevance) |
+| `zeroshot` | no demos; once per output root; the baseline of every gain |
+| score | zero-shot NLL minus NLL on the same target tokens, nats per token (> 0: the demos help); also top-1 accuracy. See "Length" below |
+| LLM | Llama-3.1-8B base (outside Qwen / Gemini / Claude); no chat template |
+| reference sets | `real` = 2,000 random private training texts (upper bound, not private), `pool` = round-0 pool (before any vote) |
+
+Also per text: `sim_top1` (cosine of the query to its nearest set text = coverage) and `sim_used` (mean cosine of the
+demos shown). `retr-...-minus-rand-...` in the summary = retr gain minus rand gain of the same set: what relevance
+adds over in-domain text. Encoder embeddings of each set are cached in `$PE_DATA/cache` (`iclretr_*.npy`, float16,
+~3 MB per 2,000 texts): a set is embedded once for both modes and every prefix length.
+
+**Length.** Every condition scores the same tokens of the same texts, so text length cannot bias a comparison between
+sets; it only decides the weights when tokens are pooled into one number. Demos should help most right after the
+prefix and less later (the LLM has read more of the real text by then), so pooling all tokens lets long texts and
+late positions dominate. The summary therefore takes the gain per bucket of target positions (0–31, 32–63, 64–127,
+128–255, 256–511, 512+; per-text columns `k_b<b>`, `nll_b<b>`, `c_b<b>`) and reports as `gain` the mean over target
+positions 0–255 with each position weighted equally and each text weighted equally within a position. Robustness
+columns: `gain_tok` (all tokens pooled) and `gain_text` (every text weighted equally).
+
+## Run on Nano5 (login node, repo root)
+
+```bash
+cd ~/PE-metadata && git pull
+# once: the LLM (~16 GB) into /work/$USER/models with curl (no Python on the login node). Llama-3.1 is gated:
+# accept its license on huggingface.co first, then pass a read token (used for this download only).
+hfsquota
+HF_TOKEN=hf_xxx bash downstream/nano5_icl_setup.sh
+#   no access: LLM_REPO=allenai/OLMo-2-1124-7B bash downstream/nano5_icl_setup.sh, then LLM=/work/$USER/models/OLMo-2-1124-7B
+
+# 1. pilot: prefix 32 / 64 / 128 on the same 200 test texts (MIN_TEXT=160), t5 and ft seed 0 + one real sample;
+#    each prefix length has its own output root (..._p<P>_c1024_min160_test200)
+for P in 32 64 128; do
+  PREFIX=$P MIN_TEXT=160 MAX_TEST=200 SOURCES="maple real" RUNS_GLOB="maple/lam0 maple-ft/lam0" SAMPLE_SEEDS=0 \
+    sbatch --job-name=icl-pilot-p$P --time=00:40:00 downstream/nano5_icl.sbatch
+done
+cat /work/$USER/PE-metadata/icl_ac/Llama-3.1-8B_p{32,64,128}_c1024_min160_test200/ICL.md
+
+# 2. eps 4: t5 and ft vote (5 seeds each), Aug-PE, real and pool (5 samples each), retr + rand
+sbatch --gres=gpu:4 --cpus-per-task=32 --mem=256G downstream/nano5_icl.sbatch
+
+# summary by hand (every job also writes it at its end)
+module load miniconda3/24.11.1 && eval "$(conda shell.bash hook)" && conda activate /work/$USER/envs/maple
+python downstream/summarize_icl.py --root /work/$USER/PE-metadata/icl_ac/Llama-3.1-8B_p64_c1024 \
+  --test_ref /work/$USER/PE-metadata/quota_sweep/test_ref_qwen.csv
+tar czf ~/icl_results.tgz -C /work/$USER/PE-metadata icl_ac        # small: per-text CSVs, no model output
+```
+
+The summary needs Python: run it as part of a job (it is the last step of every job) or in an interactive `dev`
+job, not on the login node. Settings are listed at the top of `nano5_icl.sbatch`. PMC: `PE_DATASET=pmc` with its own
+data root; reference sets then have 5,000 texts and the header is "Patient summary:". Time is not measured yet:
+about 2,000 prompts of ~2.4k tokens per job, expected a few minutes per job on one H100, plus ~1 min to load the LLM.
+
+## What to check first (pilot)
+
+- **Zero-shot NLL** looks sane (a rough guide, not measured: about 2 nats per token for an 8B base model on
+  abstracts; values above 4 would point to a prompt or tokenization bug).
+- **`real` retr gain > `real` rand gain > 0.** If real retrieved demos do not help, the task has no room for the
+  synthetic sets: change the prefix / target split or the budget before the full run.
+- **Which prefix length.** Pick the one where `real` retr minus rand is largest relative to its noise (the ± over
+  test texts is not computed by the summary yet: compare the three `By target position` tables, and the t5 − ft Δ).
+  The three roots use the same 200 texts (`MIN_TEXT=160`), so their numbers can be compared directly.
+- **Gain by target position** (`By target position` table): expected to fall with position. If it is ~0 after the
+  first buckets, the main number (positions 0–255) is the right summary; if it stays positive late, also look at
+  `gain_tok`.
+- **`n_near_dup`** in `result.json` (queries with a set text at cosine ≥ 0.95): for `real` this would be a near copy
+  of a test abstract in the training split; it should be 0 or close to it.
+- **`demo_tokens` = 2,048** for most queries (`share_full_budget`): if a set's texts are short, it gets more demos
+  (`demos` column).
+
+## Output
+
+```
+$PE_DATA/icl_ac/<LLM>_p<PREFIX>_c<CONT>[_min<MIN_TEXT>][_test<N>]/
+  config.json                                   LLM, prefix / target lengths, test set: a later call must match
+  zeroshot/{result.json, per_text.csv}
+  quota_sweep/eps4.0/<arm>/<run>/round<t>/<tag>/{result.json, per_text.csv}      augpe/..., real/n2000_s<k>/...
+  ICL.md, icl_runs.csv, icl_settings.csv, icl_paired.csv, icl_groups.csv
+```
+
+`<tag>` = `retr-gte-b2048m512k16` or `rand-b2048m512k16-s<seed>`. `per_text.csv`: one row per kept test text
+(`idx` = row of the test CSV): `nll`, `n_correct`, `n_cont`, `n_demos`, `demo_tokens`, `sim_top1`, `sim_used`,
+`demo_ids` (rows of the demo set, in prompt order), and per target-position bucket `k_b<b>`, `nll_b<b>`, `c_b<b>`. `icl_paired.csv`: differences to the t5 vote (`maple` λ0), paired
+by PE seed. `icl_groups.csv`: the same inside tail / head classes (`ref_<attr>`, `category`), length groups and target-position
+buckets (grouping `position`).
+
+## Tests
+
+`python -m pytest tests/test_icl_autocomplete.py` (tiny random Llama, CPU, ~30 s). They check: left padding and
+batching do not change the scores, which equal a direct computation, also per target-position bucket; the
+embedding cache gives the same numbers on a hit and a miss; the prompt layout and that the target ids are
+the same in every condition; the demo budget, per-demo cap and order (nearest last); random draws fixed by the seed;
+jobs, shards, resuming and the config guard; the summary's position-balanced, pooled and per-text gains, retr
+minus rand, paired differences, groups and position groups;
+the job script and the setup script (stub curl).
