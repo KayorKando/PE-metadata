@@ -6,6 +6,8 @@ What is checked:
   - the prompt layout; the target is always the last tokens, and prefix / target ids do not depend on the demos;
   - demos: token budget, per-demo cap, at most k, the nearest demo last; random draws fixed by the seed;
   - the test split; the tf-idf retriever; the embedding cache (same numbers on a hit and a miss);
+  - mode meta: the Hamming distance (missing labels), its attributes, nearest-by-metadata order with random ties,
+    which sets get meta jobs for each label source, the meta_* columns;
   - the command line on a fake tree: jobs, shards, resuming, the config guard;
   - the summary: the position-balanced gain, the pooled and per-text gains, retr minus rand, paired differences,
     groups and position groups;
@@ -139,6 +141,31 @@ def test_embedding_cache(tmp_path):
     assert len(list((tmp_path / "cache").glob("iclretr_enc_*.npy"))) == 2
 
 
+# ---------------- metadata distance ----------------
+def test_hamming_meta_attrs_and_order():
+    q = pd.DataFrame({"ref_a": ["x", "y", None], "ref_b": ["u", "u", "v"]})
+    d = pd.DataFrame({"eval_a": ["x", "x", "y", None], "eval_b": ["u", "v", "u", "u"]})
+    D = icl.hamming(q, d, ["a", "b"], "ref_", "eval_")
+    # a missing query label is left out; a missing set label counts as a mismatch
+    assert D.tolist() == [[0, 1, 1, 1], [1, 2, 0, 1], [1, 0, 1, 1]]
+    test_cols = ["text", "ref_a", "ref_b", "ref_word_count", "a", "word_count"]
+    assert icl.meta_attrs(test_cols, ["text", "eval_a", "a", "b", "eval_word_count"], "qwen") == ["a"]
+    assert icl.meta_attrs(test_cols, ["text", "eval_a", "a", "b", "word_count"], "inherited") == ["a"]
+    assert icl.meta_attrs(test_cols, ["text", "eval_a", "eval_b"], "qwen", attrs=["b"]) == ["b"]
+    row = np.array([2, 0, 1, 0, 1, 0] + [0] * 20)
+    o = icl.meta_order(row, 0, 3)
+    assert sorted(o[:23]) == sorted(np.flatnonzero(row == 0)) and sorted(o[23:25]) == [2, 4] and o[25] == 0
+    assert (icl.meta_order(row, 0, 3) == o).all() and not (icl.meta_order(row, 1, 3) == o).all()
+
+
+def test_load_set_matches_ntp_load_texts(tmp_path):
+    from downstream.ntp import load_texts
+    f = tmp_path / "s.csv"
+    pd.DataFrame({"text": ["a b", None, " ", "c", "d e", "f"], "eval_a": list("xyzxyz")}).to_csv(f, index=False)
+    for ts in [dict(kind="pe", path=str(f)), dict(kind="csv", path=str(f), n=2, seed=3)]:
+        assert icl.load_set(ts).text.tolist() == load_texts(ts)
+
+
 # ---------------- the command line ----------------
 def cli(data, model, *extra, out="icl"):
     return ["--pe_root", str(data / "quota_sweep" / "eps4.0"), str(data / "augpe" / "eps4.0"),
@@ -226,6 +253,72 @@ def test_prompt_longer_than_the_context_is_refused(tmp_path):
         icl.main(cli(data, model, "--modes", "retr", out="icl_short"))
 
 
+def add_labels(data, seed=5):
+    """Labels on the fake tree: MAPLE runs have Qwen (eval_) and inherited (unprefixed) labels, Aug-PE runs Qwen only,
+    the real CSV and the test CSV unprefixed (Gemini-like) labels; the test CSV already has ref_ labels."""
+    rng = np.random.default_rng(seed)
+
+    def lab(df, prefix):
+        df[f"{prefix}research_goal"] = rng.choice(list("abc"), len(df))
+        df[f"{prefix}sample_size"] = rng.choice(list("xy"), len(df))
+
+    for f in sorted((data / "quota_sweep").rglob("round_*.csv")):
+        df = pd.read_csv(f)
+        lab(df, "eval_"), lab(df, "")
+        df.to_csv(f, index=False)
+    for f in sorted((data / "augpe").rglob("round_*.csv")):
+        df = pd.read_csv(f)
+        lab(df, "eval_")
+        df.to_csv(f, index=False)
+    for name in ("real.csv", "test_ref_qwen.csv"):
+        df = pd.read_csv(data / name)
+        lab(df, "")
+        df.to_csv(data / name, index=False)
+
+
+@pytest.fixture(scope="module")
+def meta_tree(tmp_path_factory):
+    tmp = tmp_path_factory.mktemp("icl_meta")
+    data, model = fake_tree(tmp), tiny_llama(tmp / "m")
+    add_labels(data)
+    icl.main(cli(data, model, "--modes", "meta", "rand", "--meta_source", "qwen"))
+    icl.main(cli(data, model, "--modes", "meta", "--meta_source", "inherited"))
+    return data, model
+
+
+def test_meta_jobs_per_label_source(meta_tree):
+    data, model = meta_tree
+    res = results(data / "icl")
+    q = {k for k in res if "/meta-qwen-" in k}
+    i = {k for k in res if "/meta-inherited-" in k}
+    # qwen: 6 MAPLE runs + 2 Aug-PE runs, no real (no eval_ labels); inherited: 6 MAPLE runs + real, no Aug-PE
+    assert len(q) == 8 * 2 and not any(k.startswith("real/") for k in q) and sum(k.startswith("augpe/") for k in q) == 4
+    assert len(i) == 7 * 2 and not any(k.startswith("augpe/") for k in i) and sum(k.startswith("real/") for k in i) == 2
+    assert all(res[k]["meta_attrs"] == ["research_goal", "sample_size"] for k in q | i)
+    r = res["real/n40_s0/rand-b30m10k5-s0"]                  # rand of real under qwen labels: no labels, no meta columns
+    assert r["meta_source"] is None and pd.read_csv(data / "icl" / "real/n40_s0/rand-b30m10k5-s0/per_text.csv"
+                                                    ).meta_dist_top1.isna().all()
+
+
+def test_meta_picks_nearest_by_metadata(meta_tree):
+    data, model = meta_tree
+    tok, _ = load(model)
+    test = pd.read_csv(data / "test_ref_qwen.csv")
+    keep, _, _, _ = icl.split_test(tok, test.text.tolist(), 8, 40, 4)
+    sdf = icl.load_set(dict(kind="pe", path=str(data / "quota_sweep/eps4.0/maple-ft/lam0/round_2.csv")))
+    for src, qp, dp in [("qwen", "ref_", "eval_"), ("inherited", "", "")]:
+        M = icl.hamming(test.iloc[keep].reset_index(drop=True), sdf, ["research_goal", "sample_size"], qp, dp)
+        runs = [pd.read_csv(data / "icl" / f"quota_sweep/eps4.0/maple-ft/lam0/round2/meta-{src}-b30m10k5-s{s}/per_text.csv")
+                for s in (0, 1)]
+        for pt in runs:
+            assert np.allclose(pt.meta_dist_top1, M.min(1)) and np.allclose(pt.meta_n_exact, (M == 0).sum(1))
+            for qi, ids in enumerate(pt.demo_ids.astype(str)):
+                ids = [int(x) for x in ids.split(";")]
+                d = [M[qi, x] for x in ids]
+                assert d[-1] == M[qi].min() and all(a >= b for a, b in zip(d, d[1:]))   # nearest last
+        assert (runs[0].demo_ids != runs[1].demo_ids).mean() > 0.5                       # ties broken at random
+
+
 # ---------------- the summary ----------------
 def test_summary(tree):
     data, model = tree
@@ -279,6 +372,24 @@ def test_summary(tree):
     assert "## By target position: last round, eps4.0, `rand-b30m10k5`" in md
 
 
+def test_summary_meta(meta_tree):
+    data, model = meta_tree
+    root = data / "icl"
+    summarize_icl.main(["--root", str(root), "--test_ref", str(data / "test_ref_qwen.csv"), "--min_group", "3"])
+    ST = pd.read_csv(root / "icl_settings.csv")
+    assert {"meta-qwen-b30m10k5", "meta-inherited-b30m10k5", "meta-qwen-minus-rand-b30m10k5"} <= set(ST.variant)
+    one = lambda v: ST[(ST.arm == "maple-ft") & (ST.variant == v)].iloc[0]
+    # rand does not depend on the label source: meta-inherited minus the same sets' rand
+    assert one("meta-inherited-minus-rand-b30m10k5").gain == pytest.approx(
+        one("meta-inherited-b30m10k5").gain - one("rand-b30m10k5").gain)
+    s = one("meta-qwen-b30m10k5")
+    pts = [pd.read_csv(root / f"quota_sweep/eps4.0/maple-ft/{r}/round2/meta-qwen-b30m10k5-s{k}/per_text.csv")
+           for r in ("lam0", "lam0_seed1") for k in (0, 1)]
+    assert s.share_exact == pytest.approx(np.mean([(p.meta_n_exact > 0).mean() for p in pts]))
+    md = (root / "ICL.md").read_text()
+    assert "## Metadata coverage (mode meta, last round)" in md and "compare sets within meta" in md
+
+
 # ---------------- job scripts ----------------
 def stub_bin(tmp_path, log):
     b = tmp_path / "bin"
@@ -330,6 +441,7 @@ def test_nano5_icl_sbatch(tmp_path):
         assert c[c.index("--out") + 1] == out and c[c.index("--llm") + 1] == str(llm)
         assert c[c.index("--dataset") + 1] == "biorxiv" and "--n" not in c
         assert c[c.index("--cache_dir") + 1] == f"{work}/cache" and c[c.index("--demo_budget") + 1] == "2048"
+        assert c[c.index("--meta_source") + 1] == "qwen"
     assert summary[summary.index("--root") + 1] == out
     # the pilot: its own root per prefix length, one source, one GPU
     log.write_text("")

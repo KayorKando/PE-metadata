@@ -142,6 +142,7 @@ the set covers the real data (diversity). Design: the advisor's sketch of 2026-1
 | demos | 2,048 text tokens per prompt (`BUDGET`), at most 512 per demo (`DEMO_MAX`), at most 16 demos (`K`). Every set gets the same amount of demo text (no length confound as in NTP), and most demos are whole texts: with a low cap long texts lose their endings and short ones do not, which would favour sets of short texts on the late part of the target. A set of short texts gets more demos (`demos` column) |
 | `retr` | the demos nearest to the query prefix (gte-base-en-v1.5 on the prefix only, never on the target; nearest demo last) |
 | `rand` | random demos of the same set (in-domain text without relevance) |
+| `meta` (optional, `MODES=meta`) | the demos nearest to the query **by metadata**: Hamming distance over the schema attributes (word_count left out), ties broken at random (`RAND_SEEDS`), nearest demo last. `META_SOURCE=qwen`: Qwen labels on both sides (`ref_*` of the test text, `eval_*` of the survivor; PE runs only, the real / pool CSVs have none and are skipped). `META_SOURCE=inherited`: MAPLE's Gemini label of the test text vs the AIM metadata a MAPLE set was generated from (what a MAPLE user receives; the real CSV: Gemini labels; Aug-PE has none and is skipped). The query's labels describe the whole test text, target included: compare sets within `meta`, not `meta` with `retr` |
 | `zeroshot` | no demos; once per output root; the baseline of every gain |
 | score | zero-shot NLL minus NLL on the same target tokens, nats per token (> 0: the demos help); also top-1 accuracy. See "Length" below |
 | LLM | Llama-3.1-8B base (outside Qwen / Gemini / Claude); no chat template. Knowledge cutoff December 2023 overlaps the first months of the bioRxiv abstracts (April 2023 – August 2024). A seen text cannot favour one set (the gain is paired), but it leaves the demos less to add (smaller, noisier gain): the pilot checks that real demos still help. Clean alternative: `LLM_REPO=meta-llama/Meta-Llama-3-8B` (cutoff March 2023) |
@@ -149,7 +150,9 @@ the set covers the real data (diversity). Design: the advisor's sketch of 2026-1
 
 Also per text: `sim_top1` (cosine of the query to its nearest set text = coverage) and `sim_used` (mean cosine of the
 demos shown). `retr-...-minus-rand-...` in the summary = retr gain minus rand gain of the same set: what relevance
-adds over in-domain text. Encoder embeddings of each set are cached in `$PE_DATA/cache` (`iclretr_*.npy`, float16,
+adds over in-domain text; `meta-<source>-minus-rand-...` the same for nearness by metadata. With labels, every mode also
+records metadata coverage: `share_exact` (queries with at least one set text of the same label profile),
+`meta_n_exact`, `meta_dist_top1`, `meta_dist_used` (table "Metadata coverage"). Encoder embeddings of each set are cached in `$PE_DATA/cache` (`iclretr_*.npy`, float16,
 ~3 MB per 2,000 texts): a set is embedded once for both modes and every prefix length.
 
 **Length.** Every condition scores the same tokens of the same texts, so text length cannot bias a comparison between
@@ -179,12 +182,16 @@ for P in 32 64 128; do
 done
 cat /work/$USER/PE-metadata/icl_ac/Llama-3.1-8B_p{32,64,128}_c1024_min160_test200/ICL.md
 
-# 2. eps 4: t5 and ft vote (5 seeds each), Aug-PE, real and pool (5 samples each), retr + rand
-sbatch --gres=gpu:4 --cpus-per-task=32 --mem=256G downstream/nano5_icl.sbatch
+# 2. eps 4: t5 and ft vote (5 seeds each), Aug-PE, real and pool (5 samples each), retr + rand (pilot 12/14: P = 128)
+PREFIX=128 sbatch --gres=gpu:4 --cpus-per-task=32 --mem=256G downstream/nano5_icl.sbatch
+
+# 3. optional: demos nearest by metadata (same root: the zero-shot and rand runs are reused)
+PREFIX=128 MODES=meta META_SOURCE=qwen sbatch --gres=gpu:4 --cpus-per-task=32 --mem=256G downstream/nano5_icl.sbatch
+PREFIX=128 MODES=meta META_SOURCE=inherited sbatch --gres=gpu:4 --cpus-per-task=32 --mem=256G downstream/nano5_icl.sbatch
 
 # summary by hand (every job also writes it at its end)
 module load miniconda3/24.11.1 && eval "$(conda shell.bash hook)" && conda activate /work/$USER/envs/maple
-python downstream/summarize_icl.py --root /work/$USER/PE-metadata/icl_ac/Llama-3.1-8B_p64_c1024 \
+python downstream/summarize_icl.py --root /work/$USER/PE-metadata/icl_ac/Llama-3.1-8B_p128_c1024 \
   --test_ref /work/$USER/PE-metadata/quota_sweep/test_ref_qwen.csv
 tar czf ~/icl_results.tgz -C /work/$USER/PE-metadata icl_ac        # small: per-text CSVs, no model output
 ```

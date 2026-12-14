@@ -1,6 +1,6 @@
 #!/bin/bash
 #SBATCH --job-name=vemb-train
-#SBATCH --account=acd115132
+#SBATCH --account=acd115240
 #SBATCH --partition=normal
 #SBATCH --time=01:00:00
 #SBATCH --nodes=1

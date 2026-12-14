@@ -22,6 +22,18 @@ Design: the advisor's sketch of 2026-11-24 (project doc claude/advisor-notes-202
                          the prefix is embedded, never the target. The nearest demo is placed last, next to the query.
                rand      random demos from the same set, a new draw per query (--rand_seeds): in-domain text
                          without relevance.
+               meta      the demos whose metadata are nearest to the query's: Hamming distance over the schema
+                         attributes (the test CSV's ref_<a> columns, word_count left out; --meta_attrs), ties broken
+                         at random (--rand_seeds); the nearest demo last. Labels (--meta_source):
+                           qwen       query ref_<a> (Qwen label of the test text), demo eval_<a> (Qwen label of the
+                                      survivor): what the texts are. PE runs have them; CSV sets usually not.
+                           inherited  query <a> (MAPLE's Gemini label of the test text), demo <a> (a MAPLE set: the
+                                      AIM metadata of its generation prompt, what a MAPLE user receives; the real
+                                      CSV: MAPLE's Gemini label). Aug-PE sets have none.
+                         A set without the labels gets no meta job (listed at the start). The query's labels describe
+                         the whole test text, target included, so meta knows more than retr (prefix only): read it as
+                         the metadata-conditioned case (the user knows what the text is about) and compare sets
+                         within meta, not meta with retr.
                zeroshot  no demos; run once per output root. The baseline of every gain.
   prompt       <bos> [H d_1 SEP H d_2 SEP ... H d_m SEP] H prefix target       H = "<header>\\n", SEP = "\\n\\n"
                Built from token ids, so the prefix and target ids are the same in every condition.
@@ -50,10 +62,13 @@ Output, one dir per (demo set, mode), resumable (a dir with result.json is skipp
   <out>/zeroshot/{result.json, per_text.csv}
   <out>/<tree>/<run>/round<t>/<tag>/{...}            PE runs (<tree> = quota_sweep/eps4.0, augpe/eps4.0)
   <out>/<name>/n<n>_s<sample seed>/<tag>/{...}       --csv sets
-<tag> = retr-<retriever>-b<B>m<M>k<K> or rand-b<B>m<M>k<K>-s<seed> (+ "-clean" with --clean_demos).
+<tag> = retr-<retriever>-b<B>m<M>k<K>, rand-b<B>m<M>k<K>-s<seed> or meta-<source>-b<B>m<M>k<K>-s<seed>
+(+ "-clean" with --clean_demos).
 per_text.csv, one row per kept test text: idx (row of the test CSV), n_prefix, n_cont, nll, n_correct, n_demos,
 demo_tokens, prompt_tokens, sim_top1, sim_used, demo_ids (rows of the demo set, in prompt order), and per target
-position bucket b: k_b<b> (target tokens in it), nll_b<b>, c_b<b> (top-1 hits).
+position bucket b: k_b<b> (target tokens in it), nll_b<b>, c_b<b> (top-1 hits). Where the set has the labels of
+--meta_source (any mode): meta_dist_top1 (Hamming distance to the nearest set text), meta_n_exact (set texts with the
+query's exact label profile), meta_dist_used (mean distance of the demos shown).
 
     python downstream/icl_autocomplete.py --pe_root $PE_DATA/quota_sweep/eps4.0 $PE_DATA/augpe/eps4.0 \\
         --runs 'maple/lam0*' 'maple-ft/lam0*' 'seed*' --csv real=$PE_DATA/MAPLE/biorxiv/biorxiv_train_metadata.csv \\
@@ -76,12 +91,13 @@ import pandas as pd
 REPO = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPO))
 
-from downstream.ntp import git_commit, load_texts, train_sets, write_atomic  # noqa: E402
+from downstream.ntp import git_commit, train_sets, write_atomic  # noqa: E402
 
 HEADERS = {"biorxiv": "Abstract:", "pmc": "Patient summary:", "openreview": "Review:"}
 RETRIEVERS = {"gte": "Alibaba-NLP/gte-base-en-v1.5", "specter2": "allenai/specter2_base", "tfidf": None}
 TGT_EDGES = (32, 64, 128, 256, 512)   # buckets of the target token's position (0 = first token after the prefix)
-NEAR_DUP = 0.95          # sim_top1 at or above this: a near copy of the query's text may be in the set (counted)
+NEAR_DUP = 0.95
+META_PREFIX = {"qwen": ("ref_", "eval_"), "inherited": ("", "")}   # (query column prefix, demo column prefix)          # sim_top1 at or above this: a near copy of the query's text may be in the set (counted)
 CONFIG_KEYS = ("llm_tag", "prefix_tokens", "cont_tokens", "min_cont", "min_text_tokens", "header", "test_sha",
                "n_kept")
 
@@ -139,6 +155,56 @@ def build_prompt(bos, head, sep, demos, prefix, target):
 def rand_order(n, seed, query):
     """A random order of the n set texts, fixed by (seed, query row)."""
     return np.random.default_rng([int(seed), int(query)]).permutation(n)
+
+
+# ---------------- metadata distance ----------------
+def meta_attrs(test_cols, set_cols, source, attrs=None):
+    """Attributes of the Hamming distance: the schema attributes (the test CSV's ref_<a> columns, word_count left
+    out; or attrs) that the test CSV and the set both have under the source's column prefixes."""
+    qp, dp = META_PREFIX[source]
+    schema = attrs or [c[4:] for c in test_cols if c.startswith("ref_") and c != "ref_word_count"]
+    return [a for a in schema if qp + a in test_cols and dp + a in set_cols]
+
+
+def _labels(col):
+    """Labels as stripped strings; missing ('', 'nan', NaN) -> None."""
+    out = []
+    for x in col:
+        v = None if pd.isna(x) else str(x).strip()
+        out.append(None if v in ("", "nan", "None") else v)
+    return out
+
+
+def hamming(qdf, ddf, attrs, qp, dp):
+    """queries x set texts: number of attributes whose labels differ. A query attribute with no label is left out
+    for that query; a set text with no label counts as a mismatch."""
+    D = np.zeros((len(qdf), len(ddf)), np.int16)
+    for a in attrs:
+        ql, dl = _labels(qdf[qp + a]), _labels(ddf[dp + a])
+        code = {v: i for i, v in enumerate(sorted({v for v in ql + dl if v is not None}))}
+        qc = np.array([code[v] if v is not None else -1 for v in ql])
+        dc = np.array([code[v] if v is not None else -2 for v in dl])
+        D += ((qc[:, None] != dc[None, :]) & (qc[:, None] >= 0)).astype(np.int16)
+    return D
+
+
+def meta_order(dist_row, seed, query):
+    """Set texts by Hamming distance, ties in a random order fixed by (seed, query row)."""
+    key = np.empty(len(dist_row), np.int64)
+    key[rand_order(len(dist_row), seed, query)] = np.arange(len(dist_row))
+    return np.lexsort((key, dist_row))
+
+
+def load_set(ts):
+    """The rows of a demo set, filtered and sampled exactly as ntp.load_texts (so demo_ids index the same texts)."""
+    df = pd.read_csv(ts["path"])
+    df = df[df["text"].notna()].copy()
+    df["text"] = df["text"].astype(str)
+    df = df[df["text"].str.strip() != ""].reset_index(drop=True)
+    if ts["kind"] == "csv" and len(df) > ts["n"]:
+        keep = np.sort(np.random.RandomState(ts["seed"]).permutation(len(df))[:ts["n"]])
+        df = df.iloc[keep].reset_index(drop=True)
+    return df
 
 
 # ---------------- scoring ----------------
@@ -246,18 +312,34 @@ def tag_of(args, mode, seed=None):
     clean = "-clean" if args.clean_demos else ""
     if mode == "retr":
         return f"retr-{args.retriever}-{b}{clean}", f"retr-{args.retriever}-{b}{clean}"
-    return f"rand-{b}{clean}", f"rand-{b}{clean}-s{seed}"           # (variant, dir name): rand seeds are averaged
+    if mode == "meta":
+        return f"meta-{args.meta_source}-{b}{clean}", f"meta-{args.meta_source}-{b}{clean}-s{seed}"
+    return f"rand-{b}{clean}", f"rand-{b}{clean}-s{seed}"           # (variant, dir name): random seeds are averaged
 
 
-def make_jobs(args, sets):
+def make_jobs(args, sets, test_cols=()):
+    """All jobs of the call. Mode meta only for sets that have the labels of --meta_source (read from the CSV
+    headers, so every shard builds the same list)."""
     out = Path(args.out)
     jobs = [dict(kind="zeroshot", tree="zeroshot", arm="zeroshot", run="zeroshot", lam=None, seed=0, round=None,
                  is_last=False, path=None, rel="zeroshot", mode="zeroshot", variant="zeroshot", rand_seed=None,
                  out=out / "zeroshot")]
     for mode in args.modes:
-        for s in (args.rand_seeds if mode == "rand" else [None]):
+        use = sets
+        if mode == "meta":
+            use, skipped = [], []
+            for ts in sets:
+                cols = list(pd.read_csv(ts["path"], nrows=0).columns)
+                (use if meta_attrs(test_cols, cols, args.meta_source, args.meta_attrs) else skipped).append(ts["rel"])
+            use = [ts for ts in sets if ts["rel"] in use]
+            if skipped:
+                print(f"meta ({args.meta_source} labels): {len(skipped)} demo sets have none, no meta job: "
+                      f"{', '.join(skipped)}", flush=True)
+            if not use:
+                sys.exit(f"mode meta: no demo set has {args.meta_source} labels matching the test CSV")
+        for s in (args.rand_seeds if mode in ("rand", "meta") else [None]):
             variant, name = tag_of(args, mode, s)
-            jobs += [dict(ts, mode=mode, variant=variant, rand_seed=s, out=out / ts["rel"] / name) for ts in sets]
+            jobs += [dict(ts, mode=mode, variant=variant, rand_seed=s, out=out / ts["rel"] / name) for ts in use]
     return jobs
 
 
@@ -294,7 +376,11 @@ def parse(argv=None):
     p.add_argument("--min_cont", type=int, default=32)
     p.add_argument("--min_text_tokens", type=int, default=0,
                    help="keep test texts with at least this many tokens (the same texts for several prefix lengths)")
-    p.add_argument("--modes", nargs="+", default=["retr", "rand"], choices=["retr", "rand"])
+    p.add_argument("--modes", nargs="+", default=["retr", "rand"], choices=["retr", "rand", "meta"])
+    p.add_argument("--meta_source", default="qwen", choices=sorted(META_PREFIX),
+                   help="labels of mode meta (and of the meta_* columns of every mode)")
+    p.add_argument("--meta_attrs", nargs="+", default=None,
+                   help="attributes of the Hamming distance (default: the test CSV's ref_<a>, without word_count)")
     p.add_argument("--retriever", default="gte", choices=sorted(RETRIEVERS))
     p.add_argument("--retriever_model", default=None, help="local folder or hub name of the retriever's encoder")
     p.add_argument("--demo_budget", type=int, default=2048, help="demo text tokens per prompt")
@@ -321,7 +407,8 @@ def main(argv=None):
     sets = train_sets(args)
     if not sets:                         # a job that scores nothing must not look like a success
         sys.exit("no demo sets found: check --pe_root / --runs / --rounds / --csv")
-    jobs = make_jobs(args, sets)
+    test_cols = list(pd.read_csv(args.test_csv, nrows=0).columns)
+    jobs = make_jobs(args, sets, test_cols)
     mine = jobs[args.shard::args.num_shards]
     todo = [j for j in mine if not (j["out"] / "result.json").exists()]
     print(f"{len(sets)} demo sets, {len(jobs)} jobs (zeroshot + modes {args.modes}); shard {args.shard}/"
@@ -375,13 +462,22 @@ def main(argv=None):
     for ji, j in enumerate(todo):
         t0 = time.time()
         info = dict(n_set_texts=0)
+        nan = np.full(len(keep), np.nan)
+        mdist_top1, mdist_used, m_exact, attrs = nan.copy(), nan.copy(), nan.copy(), []
         if j["mode"] == "zeroshot":
             demos = [[] for _ in keep]
-            sim_top1 = sim_used = np.full(len(keep), np.nan)
+            sim_top1 = sim_used = nan
         else:
-            texts = load_texts(j)
+            sdf = load_set(j)
+            texts = sdf["text"].tolist()
             if not texts:
                 sys.exit(f"{j['rel']}: the demo set has no text")
+            attrs = meta_attrs(test.columns, sdf.columns, args.meta_source, args.meta_attrs)
+            M = None
+            if attrs:
+                qp, dp = META_PREFIX[args.meta_source]
+                M = hamming(test.iloc[keep].reset_index(drop=True), sdf, attrs, qp, dp)
+                mdist_top1, m_exact = M.min(1).astype(float), (M == 0).sum(1).astype(float)
             from quota_sweep.mauve_rescore import clean_markdown
             shown = [clean_markdown(t) for t in texts] if args.clean_demos else texts
             full = tok(shown, add_special_tokens=False)["input_ids"]
@@ -395,13 +491,17 @@ def main(argv=None):
                 if j["mode"] == "retr":
                     cand = np.argpartition(-S[q], top - 1)[:top] if top < len(texts) else np.arange(len(texts))
                     order = cand[np.argsort(-S[q, cand], kind="stable")]
+                elif j["mode"] == "meta":
+                    order = meta_order(M[q], j["rand_seed"], keep[q])
                 else:
                     order = rand_order(len(texts), j["rand_seed"], keep[q])
                 picked = fill_budget(order, lengths, args.demo_budget, args.k)
-                if j["mode"] == "retr":
+                if j["mode"] in ("retr", "meta"):
                     picked = picked[::-1]                             # the nearest demo last, next to the query
                 demos.append([(i, ids[i][:n]) for i, n in picked])
                 sim_used[q] = float(np.mean([S[q, i] for i, _ in picked])) if picked else np.nan
+                if M is not None and picked:
+                    mdist_used[q] = float(np.mean([M[q, i] for i, _ in picked]))
             info = dict(n_set_texts=len(texts), set_words_mean=round(float(np.mean([len(t.split()) for t in texts])), 1),
                         set_tokens_mean=round(float(np.mean([len(x) for x in full])), 1),
                         set_share_below_demo_max=round(float(np.mean([len(x) < args.demo_max_tokens for x in full])), 4))
@@ -416,7 +516,8 @@ def main(argv=None):
                            "n_correct": hit, "n_demos": [len(d) for d in demos],
                            "demo_tokens": [sum(len(x) for _, x in d) for d in demos],
                            "prompt_tokens": [len(s) for s in seqs], "sim_top1": sim_top1, "sim_used": sim_used,
-                           "demo_ids": [";".join(str(i) for i, _ in d) for d in demos]})
+                           "demo_ids": [";".join(str(i) for i, _ in d) for d in demos],
+                           "meta_dist_top1": mdist_top1, "meta_n_exact": m_exact, "meta_dist_used": mdist_used})
         for b in range(len(TGT_EDGES) + 1):
             pt[f"k_b{b}"], pt[f"nll_b{b}"], pt[f"c_b{b}"] = k_b[:, b], nll_b[:, b], hit_b[:, b]
         tokens = int(pt.n_cont.sum())
@@ -434,6 +535,10 @@ def main(argv=None):
                    sim_top1_mean=float(np.nanmean(sim_top1)) if j["mode"] != "zeroshot" else None,
                    sim_used_mean=float(np.nanmean(sim_used)) if j["mode"] != "zeroshot" else None,
                    n_near_dup=int((sim_top1 >= NEAR_DUP).sum()) if j["mode"] != "zeroshot" else None,
+                   meta_source=args.meta_source if attrs else None, meta_attrs=attrs or None,
+                   meta_dist_top1_mean=float(np.nanmean(mdist_top1)) if attrs else None,
+                   meta_share_exact=float((m_exact > 0).mean()) if attrs else None,
+                   meta_dist_used_mean=float(np.nanmean(mdist_used)) if attrs else None,
                    seconds=round(time.time() - t0, 1), **common)
         j["out"].mkdir(parents=True, exist_ok=True)
         write_atomic(j["out"] / "per_text.csv", pt.to_csv(index=False))

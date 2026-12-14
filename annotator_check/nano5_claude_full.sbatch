@@ -1,6 +1,6 @@
 #!/bin/bash
 #SBATCH --job-name=claude-full
-#SBATCH --account=acd115132
+#SBATCH --account=acd115240
 #SBATCH --partition=normal
 #SBATCH --time=01:00:00
 #SBATCH --nodes=1

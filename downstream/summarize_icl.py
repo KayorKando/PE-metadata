@@ -16,10 +16,14 @@ pooled. The gain is therefore taken per position of the target token first:
   sim_top1   mean cosine of each query to its nearest text of the set (coverage of the set; the same in both modes)
   sim_used   mean cosine of the demos shown;  demos, demo_tokens: per prompt
   rho_sim    Spearman correlation over test texts of the per-text gain and sim_used (do nearer demos help more?)
+  metadata coverage (where the set has the labels of the run's --meta_source, any mode): meta_dist_top1 = Hamming
+             distance of a query to its nearest set text by metadata, share_exact = share of queries with at least one
+             set text of the same label profile, meta_n_exact = such texts per query, meta_dist_used = distance of the
+             demos shown
 A demo set run with several random seeds (mode rand) gets the mean over them. A "setting" is (tree, arm, lambda,
 round, variant); variant = the demo tag (retr-<retriever>-b<B>m<M>k<K>, rand-b<B>m<M>k<K>). One more variant is
-derived per demo set: retr-<retriever>-minus-rand-<b..>, the retr gain minus the rand gain of the same set (what
-relevance adds over in-domain text).
+derived per demo set: <retr-<retriever>|meta-<source>>-minus-rand-<b..>, the retr (meta) gain minus the rand gain of
+the same set (what nearness by text (by metadata) adds over in-domain text).
 
 Written to --out (default: <root>):
   icl_runs.csv      every run as one row, with the metrics above
@@ -50,6 +54,7 @@ from downstream.summarize_ntp import (arm_name, fmt, md_table, paired, per_set, 
                                       test_groups)
 
 METRICS = ["gain", "gain_tok", "gain_text", "nll", "acc", "d_acc", "frac_pos", "sim_top1", "sim_used", "rho_sim",
+           "meta_dist_top1", "share_exact", "meta_n_exact", "meta_dist_used",
            "demos", "demo_tokens"]
 GMETRICS = ["gain", "nll", "acc", "sim_top1"]
 PAIRED = ["gain", "gain_tok", "gain_text", "acc", "sim_top1", "sim_used"]
@@ -99,7 +104,15 @@ def run_metrics(pt, z):
                 frac_pos=float((gain_i > 0).mean()), sim_top1=float(pt.sim_top1.mean()),
                 sim_used=float(pt.sim_used.mean()), rho_sim=spearman(gain_i, pt.sim_used.to_numpy(float)),
                 demos=float(pt.n_demos.mean()), demo_tokens=float(pt.demo_tokens.mean()),
-                n_test_texts=int(len(pt)), n_target_tokens=int(tok))
+                **meta_cov(pt), n_test_texts=int(len(pt)), n_target_tokens=int(tok))
+
+
+def meta_cov(pt):
+    """Metadata coverage from the meta_* per-text columns (NaN where the run had no labels)."""
+    if "meta_dist_top1" not in pt or pt.meta_dist_top1.isna().all():
+        return dict(meta_dist_top1=np.nan, share_exact=np.nan, meta_n_exact=np.nan, meta_dist_used=np.nan)
+    return dict(meta_dist_top1=float(pt.meta_dist_top1.mean()), share_exact=float((pt.meta_n_exact > 0).mean()),
+                meta_n_exact=float(pt.meta_n_exact.mean()), meta_dist_used=float(pt.meta_dist_used.mean()))
 
 
 def load(root):
@@ -124,11 +137,11 @@ def budget_of(variant):
 
 
 def relevance(S, cols=("gain", "gain_tok", "gain_text", "acc")):
-    """Per demo set: retr minus rand of the same budget (variant retr-<retriever>-minus-rand-<budget>)."""
+    """Per demo set: retr (and meta) minus rand of the same budget (variant <retr-..|meta-..>-minus-rand-<budget>)."""
     by = ["tree", "arm", "lam", "round", "seed", "kind", "budget"]
     S = S.assign(budget=S.variant.map(budget_of))
-    retr, rand = S[S.variant.str.startswith("retr-")], S[S.variant.str.startswith("rand-")]
-    d = retr.merge(rand[by + list(cols)], on=by, suffixes=("", "_rand"))
+    near, rand = S[S.variant.str.match(r"(retr|meta)-")], S[S.variant.str.startswith("rand-")]
+    d = near.merge(rand[by + list(cols)], on=by, suffixes=("", "_rand"))
     if d.empty:
         return d
     for c in cols:
@@ -148,7 +161,11 @@ def report(R, z, ST, P, G, baseline, root, cfg):
          "`gain_text`: every text weighted equally). ± after a mean = sd over "
          f"PE seeds; Δ = paired difference to `{baseline}` λ0 (t5 vote), same PE seed, ± = half-width of the 95% "
          "t-interval. `sim_top1` = cosine of a query to its nearest set text (coverage). "
-         "`...-minus-rand-...` = retr gain minus rand gain of the same set (what relevance adds).", ""]
+         "`...-minus-rand-...` = retr (meta) gain minus rand gain of the same set (what nearness adds).", ""]
+    if R.variant.str.startswith("meta-").any():
+        L += ["`meta-<source>`: demos nearest by metadata (Hamming distance, ties at random). The query's labels "
+              "describe the whole test text, target included: compare sets within meta, not meta with retr "
+              "(prefix only).", ""]
     pe = ST[ST.kind == "pe"]
 
     def delta(r, cmp, metric="gain"):
@@ -183,6 +200,16 @@ def report(R, z, ST, P, G, baseline, root, cfg):
                 for _, r in ref.sort_values(["arm", "variant"]).iterrows()]
         L += ["## Reference demo sets (random rows of a CSV; ± = sd over sample seeds)", "",
               md_table(["set", "variant", "samples", "gain", "acc", "sim_top1", "sim_used", "frac_pos", "demos"], rows), ""]
+    cov = pe[pe.is_last & pe.variant.str.startswith("meta-") & ~pe.variant.str.contains("minus")]
+    if len(cov):
+        rows = [[r.variant, arm_name(r), int(r.n), pm(r.gain, r.gain_sd), delta(r, "last vs last" if r.tree.startswith("augpe")
+                 else f"round {int(r['round'])}"), g(r, "share_exact"), g(r, "meta_n_exact", 1), g(r, "meta_dist_top1", 2),
+                 g(r, "meta_dist_used", 2)] for _, r in cov.sort_values(["variant", "tree", "arm", "lam"]).iterrows()]
+        L += ["## Metadata coverage (mode meta, last round)", "",
+              "`share_exact` = share of queries with at least one set text of the same label profile; `exact / query` = "
+              "such texts per query; distances = number of attributes that differ.", "",
+              md_table(["variant", "arm", "seeds", "gain", "Δ gain", "share_exact", "exact / query", "dist nearest",
+                        "dist demos"], rows), ""]
     if len(R) and R.n_near_dup.fillna(0).sum() > 0:
         d = R[R.n_near_dup > 0].groupby("demo_set").n_near_dup.max().sort_values(ascending=False).head(10)
         L += ["## Near copies (sim_top1 ≥ 0.95): demo sets that may hold a test text", "",
@@ -199,7 +226,8 @@ def report(R, z, ST, P, G, baseline, root, cfg):
                   "Gain on the target tokens at these positions (0 = first token after the prefix), over the test "
                   "texts that reach them.", "",
                   md_table(["target positions", "test texts", "arm", "gain", "Δ gain"], rows), ""]
-        last = G[(G.kind == "pe") & G.is_last & G.variant.str.startswith("retr-") & (G.grouping != "position")]
+        last = G[(G.kind == "pe") & G.is_last & G.variant.str.match(r"(retr|meta)-") & ~G.variant.str.contains("minus")
+                 & (G.grouping != "position")]
         for (eps, variant), gr in last.assign(eps=last.tree.str.split("/").str[-1]).groupby(["eps", "variant"]):
             rows = []
             for _, r in gr.sort_values(["grouping", "group", "tree", "arm", "lam"]).iterrows():

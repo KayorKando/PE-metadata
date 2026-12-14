@@ -1,6 +1,6 @@
 #!/bin/bash
 #SBATCH --job-name=icl
-#SBATCH --account=acd115132
+#SBATCH --account=acd115240
 #SBATCH --partition=normal
 #SBATCH --time=04:00:00
 #SBATCH --nodes=1
@@ -26,7 +26,8 @@
 #                          augpe = $PE_DATA/augpe/eps$EPS, real = random private training texts (upper bound, not
 #                          private), pool = random texts of the round-0 pool (before any vote)
 #   RUNS_GLOB ("maple/lam0* maple-ft/lam0* seed*")   ROUNDS ("last")
-#   MODES ("retr rand")    RETRIEVER (gte; specter2, tfidf)    RAND_SEEDS (0)    SAMPLE_SEEDS ("0 1 2 3 4")
+#   MODES ("retr rand"; add meta: demos nearest by metadata Hamming distance)   META_SOURCE (qwen; inherited)
+#   RETRIEVER (gte; specter2, tfidf)    RAND_SEEDS (0; also the tie-break of meta)    SAMPLE_SEEDS ("0 1 2 3 4")
 #   LLM (/work/$USER/models/Llama-3.1-8B)   PREFIX (64)   CONT (1024: the target is the rest of the text, at most this)
 #   MIN_CONT (32)   MIN_TEXT (0; e.g. 160 keeps the same test texts for PREFIX 32, 64 and 128)
 #   BUDGET (2048)  DEMO_MAX (512)  K (16)   MAX_TEST (0 = all test texts; > 0: the first N, its own output root)
@@ -40,6 +41,7 @@ SOURCES=${SOURCES:-maple augpe real pool}
 RUNS_GLOB=${RUNS_GLOB:-maple/lam0* maple-ft/lam0* seed*}
 ROUNDS=${ROUNDS:-last}
 MODES=${MODES:-retr rand}
+META_SOURCE=${META_SOURCE:-qwen}
 RETRIEVER=${RETRIEVER:-gte}
 RAND_SEEDS=${RAND_SEEDS:-0}
 SAMPLE_SEEDS=${SAMPLE_SEEDS:-0 1 2 3 4}
@@ -79,7 +81,7 @@ for s in $SOURCES; do
   esac
 done
 args=(--test_csv "$TEST" --out "$OUT" --llm "$LLM" --dataset "$PE_DATASET" --runs $RUNS_GLOB --rounds $ROUNDS
-      --modes $MODES --retriever "$RETRIEVER" --rand_seeds $RAND_SEEDS --sample_seeds $SAMPLE_SEEDS
+      --modes $MODES --meta_source "$META_SOURCE" --retriever "$RETRIEVER" --rand_seeds $RAND_SEEDS --sample_seeds $SAMPLE_SEEDS
       --prefix_tokens "$PREFIX" --cont_tokens "$CONT" --min_cont "$MIN_CONT" --min_text_tokens "$MIN_TEXT" --demo_budget "$BUDGET"
       --demo_max_tokens "$DEMO_MAX" --k "$K" --max_test "$MAX_TEST" --cache_dir "$PE_DATA/cache")
 [ ${#roots[@]} -eq 0 ] || args+=(--pe_root "${roots[@]}")

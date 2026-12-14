@@ -1,6 +1,6 @@
 #!/bin/bash
 #SBATCH --job-name=pmc-aim
-#SBATCH --account=acd115132
+#SBATCH --account=acd115240
 #SBATCH --partition=normal
 #SBATCH --time=06:00:00
 #SBATCH --nodes=1
