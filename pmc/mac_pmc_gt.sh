@@ -10,7 +10,8 @@
 #                                      # the second wave by itself; do not run the bioRxiv / OpenReview relabel meanwhile
 #   bash pmc/mac_pmc_gt.sh status
 #   bash pmc/mac_pmc_gt.sh fetch       # then: submit --retry_errors, status, fetch (refusals stay unlabelled)
-#   bash pmc/mac_pmc_gt.sh finalize    # pmc_{train,valid,test}_metadata.csv, pmc_test_labels_claude.csv, pmc_labels.json
+#   bash pmc/mac_pmc_gt.sh finalize    # pmc_{train,valid,test}_metadata.csv, pmc_test_labels_claude.csv, pmc_labels.json;
+#                                      # refuses while any row has no result yet (one step at a time, not all at once)
 #   bash pmc/mac_pmc_gt.sh push        # those files to Nano5 (one ssh, one OTP, only tar runs there)
 # Then on Nano5: pmc/README.md (AIM job, prep, PE). Extra arguments go to annotate_claude.py (e.g. count --limit 50).
 # Settings: LOCAL (default ~/pe-local), MAPLE_DIR (a MAPLE clone with pmc/utility_eval/extract_metadata.py, default
@@ -71,7 +72,7 @@ case "$CMD" in
     ;;
   finalize)
     [ -s "$LABELS" ] || { echo "no $LABELS: run fetch first" >&2; exit 1; }
-    cd "$REPO" && "$PYTHON" pmc/finalize_labels.py --texts "$TEXTS" --labels "$LABELS" --annotator claude --out "$D"
+    cd "$REPO" && "$PYTHON" pmc/finalize_labels.py --texts "$TEXTS" --labels "$LABELS" --annotator claude --out "$D" "$@"
     ;;
   push)
     for f in $PUSH; do [ -s "$D/$f" ] || { echo "no $D/$f: run finalize first" >&2; exit 1; }; done

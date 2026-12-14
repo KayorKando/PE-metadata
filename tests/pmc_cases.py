@@ -157,6 +157,16 @@ def test_finalize_claude_labels(tmp_path):
     assert tl["text"].tolist() == te["text"].tolist() and tl["map_medical_specialty"].isna().tolist() == [False, True, False]
     st = json.loads((tmp_path / "pmc_labels.json").read_text())
     assert st["annotator"] == "claude" and st["failed"] == 3 and st["splits"]["test"]["age_group_matches_real_age"] == 1.0
+    # an annotate_claude cache with rows still waiting (not sent / not fetched): refused
+    recs = [{"idx": i, "labels": {}} for i in range(len(full)) if i not in (1, 3, 8)] + [{"idx": 1, "error": "refusal"}]
+    (tmp_path / "claude.csv.jsonl").write_text("\n".join(json.dumps(r) for r in recs))
+    with pytest.raises(SystemExit):
+        _run(fl.main, ["finalize_labels.py", "--texts", str(tmp_path / "pmc_texts.csv"), "--labels",
+                       str(tmp_path / "claude.csv"), "--out", str(tmp_path)])
+    with open(tmp_path / "claude.csv.jsonl", "a") as f:
+        f.write("\n" + json.dumps({"idx": 3, "error": "refusal"}) + "\n" + json.dumps({"idx": 8, "error": "x"}))
+    _run(fl.main, ["finalize_labels.py", "--texts", str(tmp_path / "pmc_texts.csv"), "--labels",
+                   str(tmp_path / "claude.csv"), "--out", str(tmp_path)])            # every row has a result: ok
     # a label file of other rows (or another order) is refused
     full.iloc[::-1].to_csv(tmp_path / "bad.csv", index=False)
     with pytest.raises(SystemExit):

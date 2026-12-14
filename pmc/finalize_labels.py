@@ -77,6 +77,22 @@ def read_labels(texts, paths):
     return f[MAP].reset_index(drop=True)
 
 
+def unfinished(label_path, n):
+    """Rows of an annotate_claude.py output that have no result yet (neither labels nor an error) in its cache
+    (<out>.jsonl): rows not sent or in batches not fetched. None if there is no cache (not an annotate_claude output)."""
+    cache = Path(str(label_path) + ".jsonl")
+    if not cache.exists():
+        return None
+    done = set()
+    with open(cache) as f:
+        for line in f:
+            if line.strip():
+                r = json.loads(line)
+                if "labels" in r or "error" in r:
+                    done.add(r["idx"])
+    return n - len(done & set(range(n)))
+
+
 def main():
     assert DATASET == "pmc", "PE_DATASET must be pmc"
     p = argparse.ArgumentParser()
@@ -84,9 +100,16 @@ def main():
     p.add_argument("--labels", nargs="+", required=True, help="annotate_claude.py output (or annotate_qwen.py shards)")
     p.add_argument("--annotator", default="claude", help="name kept in pmc_labels.json and the test-label file")
     p.add_argument("--out", required=True)
+    p.add_argument("--allow_unfinished", action="store_true",
+                   help="write the CSVs even if some rows have no result yet (they count as failed): tests only")
     args = p.parse_args()
 
     texts = pd.read_csv(args.texts)
+    if len(args.labels) == 1 and not args.allow_unfinished:
+        left = unfinished(args.labels[0], len(texts))
+        if left:
+            raise SystemExit(f"{left:,} of {len(texts):,} rows have no Claude result yet (not sent, or in batches not "
+                             f"fetched): run status / fetch (and submit --retry_errors, fetch) first")
     raw = read_labels(texts, args.labels)
     ok = raw.notna().any(axis=1).to_numpy()
     clean = clean_labels(raw.rename(columns=lambda c: c[len("map_"):]), ATTRS)
