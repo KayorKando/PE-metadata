@@ -19,6 +19,8 @@
 #   2c. the blind attributes, k-NN screen on its round-0 pool (pick_blind.py)          -> blind.json (all eps use it)
 # so the PE jobs of every eps wait for that job too (AFTER=<eps-4 prep>:<own prep>). Give OpenReview preps
 # --time=04:00:00 (14k few-shot prompts of ~5k tokens + 14k reviews to label + SciBERT).
+# PMC (PE_DATASET=pmc): as OpenReview (test reference and blind.json from the eps-4 job). Its pool has 35,000 prompts
+#   (5,000 x 7, pe_data.NUM_SYN): SHARDS=4 with --gres=gpu:4 runs step 1 on 4 GPUs in parallel (pmc/README.md).
 # eps = inf: true metadata, no vote noise (non-private reference). From the repo root:
 #   for e in 1.0 2.0 inf; do EPS=$e sbatch --job-name=prep-eps$e quota_sweep/nano5_prep_eps.sbatch; done
 #   EPS=2.0 GROUP_BY=lam VOTE_EMBS="t5 ft" LAMS=0 SEEDS="0 1 2 3 4" AFTER=<prep job> bash quota_sweep/nano5_pe_submit.sh
@@ -42,10 +44,24 @@ module load miniconda3/24.11.1
 eval "$(conda shell.bash hook)"
 
 conda activate "/work/$USER/envs/${MAPLE_ENV_NAME:-maple}"
+SHARDS=${SHARDS:-1}
 if [ ! -s "$R0/pool.csv" ]; then
-  stamp "1. round-0 pool"
-  [ -s "$R0/pool_shard0of1.csv" ] || python gen_round0.py --maple_dir "$PE_DATA/MAPLE" --eps "$EPS" --shard 0 --num_shards 1 --out "$R0"
-  python gen_round0.py --maple_dir "$PE_DATA/MAPLE" --eps "$EPS" --merge --num_shards 1 --out "$R0"
+  stamp "1. round-0 pool ($SHARDS shard(s))"
+  if [ "$SHARDS" = 1 ]; then
+    [ -s "$R0/pool_shard0of1.csv" ] || python gen_round0.py --maple_dir "$PE_DATA/MAPLE" --eps "$EPS" --shard 0 --num_shards 1 --out "$R0"
+  else
+    pids=()
+    for ((i = 0; i < SHARDS; i++)); do
+      [ -s "$R0/pool_shard${i}of$SHARDS.csv" ] && continue
+      CUDA_VISIBLE_DEVICES=$i python gen_round0.py --maple_dir "$PE_DATA/MAPLE" --eps "$EPS" --shard "$i" \
+        --num_shards "$SHARDS" --out "$R0" > "$R0/gen_shard${i}of$SHARDS.log" 2>&1 &
+      pids+=($!)
+    done
+    fail=0
+    for p in "${pids[@]}"; do wait "$p" || fail=1; done
+    [ "$fail" = 0 ] || { stamp "a round-0 shard failed: see $R0/gen_shard*of$SHARDS.log"; exit 1; }
+  fi
+  python gen_round0.py --maple_dir "$PE_DATA/MAPLE" --eps "$EPS" --merge --num_shards "$SHARDS" --out "$R0"
 else stamp "1. pool exists"; fi
 if [ ! -s "$RA/pool_qwen.csv" ]; then
   stamp "2. Qwen labels of the pool"

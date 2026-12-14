@@ -5,8 +5,8 @@ The Gemini annotations in MAPLE's CSV contain off-schema values
 schema: exact match, then prefix match, then the attribute's fallback.
 
 Which dataset a process works on is set by the environment variable PE_DATASET
-(biorxiv, the default, or openreview). SCHEMA / FALLBACK / ATTRIBUTES and clean_labels
-follow it; BIORXIV_SCHEMA and OPENREVIEW_SCHEMA are always the fixed dicts.
+(biorxiv, the default, openreview or pmc). SCHEMA / FALLBACK / ATTRIBUTES and clean_labels
+follow it; BIORXIV_SCHEMA, OPENREVIEW_SCHEMA and PMC_SCHEMA are always the fixed dicts.
 """
 import os
 
@@ -139,7 +139,42 @@ OPENREVIEW_SCHEMA = {
 OPENREVIEW_FALLBACK = {k: "Other" for k in OPENREVIEW_SCHEMA}
 OPENREVIEW_FALLBACK["novelty_assessment"] = "Unclear/Not Discussed"
 
-SCHEMAS = {"biorxiv": (BIORXIV_SCHEMA, BIORXIV_FALLBACK), "openreview": (OPENREVIEW_SCHEMA, OPENREVIEW_FALLBACK)}
+# PMC-Patients (clinical case summaries): the 8 attributes of MAPLE's pmc/utility_eval/extract_metadata.py (the same
+# schema as ACTG-ARL's PMC metadata), options verbatim from that prompt. Ground-truth labels (private set for AIM, val,
+# test) come from Claude with this prompt; Qwen labels the round-0 pool and the survivors in the loop (2026-12-14).
+PMC_SCHEMA = {
+    "medical_specialty": [
+        "Cardiology", "Dermatology", "Dentistry & Oral Surgery", "Endocrinology", "Gastroenterology", "Hematology",
+        "Infectious Disease", "Nephrology", "Neurology", "Obstetrics & Gynecology", "Oncology", "Ophthalmology",
+        "Orthopedics", "Otolaryngology (ENT)", "Pediatrics", "Psychiatry", "Pulmonology", "Rheumatology", "Surgery",
+        "Urology", "Other",
+    ],
+    "clinical_focus": ["Diagnostic Evaluation", "Therapeutic Intervention", "Monitoring & Follow-up", "Adverse Event"],
+    "patient_age_group": [
+        "Neonate (0-28 days)", "Pediatric (29 days-12 years)", "Adolescent (13-17 years)", "Adult (18-64 years)",
+        "Geriatric (65+ years)",
+    ],
+    "condition_chronicity": ["Acute", "Chronic", "Acute-on-Chronic", "Recurrent / Relapsing", "Congenital"],
+    "narrative_structure": ["Chronological History", "Problem-Oriented Summary", "Procedural Report", "Other"],
+    "primary_intervention_type": [
+        "Pharmacological", "Surgical / Procedural", "Supportive & Conservative Care", "Not Applicable",
+    ],
+    "diagnostic_certainty": [
+        "Confirmed Diagnosis", "Provisional Diagnosis", "Differential Diagnosis", "Not Applicable",
+    ],
+    "patient_outcome": [
+        "Resolved", "Improved", "Stable / Unchanged", "Deteriorated", "Deceased", "Referred / Transferred",
+        "In-Progress / Unknown",
+    ],
+}
+# Fallback for unparsed annotations (guided decoding makes them rare): the attribute's own "not applicable / unknown"
+# option where it has one, else "Other" (also where "Other" is not an option, as for OpenReview).
+PMC_FALLBACK = {k: "Other" for k in PMC_SCHEMA}
+PMC_FALLBACK.update({"primary_intervention_type": "Not Applicable", "diagnostic_certainty": "Not Applicable",
+                     "patient_outcome": "In-Progress / Unknown"})
+
+SCHEMAS = {"biorxiv": (BIORXIV_SCHEMA, BIORXIV_FALLBACK), "openreview": (OPENREVIEW_SCHEMA, OPENREVIEW_FALLBACK),
+           "pmc": (PMC_SCHEMA, PMC_FALLBACK)}
 DATASET = os.environ.get("PE_DATASET", "biorxiv")
 if DATASET not in SCHEMAS:
     raise ValueError(f"PE_DATASET={DATASET!r}: expected one of {sorted(SCHEMAS)}")

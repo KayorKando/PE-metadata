@@ -254,7 +254,7 @@ def load(args):
 
 def get_prompt_fn(args):
     if DATASET != "openreview" and not args.maple_dir:
-        sys.exit("bioRxiv needs --maple_dir (the folder that holds biorxiv/utility_eval/extract_metadata.py)")
+        sys.exit(f"{DATASET} needs --maple_dir (the folder that holds {DATASET}/utility_eval/extract_metadata.py)")
     return load_maple_prompt(args.maple_dir)
 
 

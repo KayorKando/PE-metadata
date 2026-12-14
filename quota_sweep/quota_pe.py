@@ -140,7 +140,7 @@ def main():
     p.add_argument("--eval_annotator", default="qwen", choices=["qwen"])
     p.add_argument("--classifier_spec", default=None, help="best_annotator.json, for --loop_annotator classifier")
     p.add_argument("--test_ref", required=True, help="test set with eval-annotator labels (created if missing)")
-    p.add_argument("--K", type=int, default=2000)
+    p.add_argument("--K", type=int, default=pe_data.NUM_SYN, help="survivors per round (MAPLE PE_num_syn; PMC 5000)")
     p.add_argument("--L", type=int, default=6, help="variations per survivor (MAPLE PE_L_random)")
     p.add_argument("--T", type=int, default=None, help="override MAPLE's number of PE rounds for this eps")
     p.add_argument("--noise", type=float, default=None, help="override MAPLE's noise multiplier for this eps")
@@ -173,8 +173,7 @@ def main():
     (out / "config.json").write_text(json.dumps({**vars(args), "dataset": DATASET, "T": T, "sigma": sigma}, indent=2))
 
     # --- MAPLE pieces ---
-    sys.path.insert(0, str(pe_data.maple_code(args.maple_dir)))
-    from MAPLE import create_review_variation_prompt  # noqa: E402
+    create_review_variation_prompt = pe_data.import_maple(args.maple_dir).create_review_variation_prompt
     from util import SuppressChineseLogitsProcessor, set_seed  # noqa: E402
     from transformers import AutoTokenizer
     from vllm import LLM, SamplingParams

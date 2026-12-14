@@ -9,7 +9,7 @@ picking quota attributes on it is post-processing (no extra privacy cost).
 This reuses MAPLE's own prompt and RANDOM_API code (biorxiv/MAPLE/MAPLE.py),
 with MAPLE's defaults: Qwen2.5-7B-Instruct, 50 in-context examples (10 picked
 per prompt by Hamming distance), temperature 1.0, top_p 0.95, max_tokens 1024,
-pool size = PE_num_syn * (PE_L_random + 1) = 2000 * 7 = 14,000.
+pool size = PE_num_syn * (PE_L_random + 1) = 2000 * 7 = 14,000 (PMC: 5000 * 7 = 35,000, pe_data.NUM_SYN).
 
 Run inside MAPLE's environment (vllm + private-evolution). Example, two GPUs:
     CUDA_VISIBLE_DEVICES=1 python gen_round0.py --maple_dir $PE_DATA/MAPLE --eps 4.0 --shard 0 --num_shards 2
@@ -25,6 +25,9 @@ validation review per PE.LABEL_ID + one more at random (50), 10 picked per promp
 metadata rows sampled per label id from the AIM file ((L + 1) K_g rows for id g, K_g from the private label
 counts, pe_data.num_sample_per_id). The pool keeps PE.LABEL_ID (the class-conditional vote needs it) and
 the 8 metadata columns of MAPLE's OpenReview prompt.
+
+PMC (PE_DATASET=pmc): MAPLE's pmc/MAPLE/PE_M+E.py round 0 (loaded as MAPLE by pe_data.import_maple), as bioRxiv
+otherwise: first 50 validation rows as examples, one label id, 5,000 * 7 prompts.
 """
 import argparse
 import os
@@ -76,7 +79,7 @@ def main():
     p.add_argument("--temperature", type=float, default=1.0)
     p.add_argument("--top_p", type=float, default=0.95)
     p.add_argument("--max_tokens", type=int, default=1024)
-    p.add_argument("--num_syn", type=int, default=2000)
+    p.add_argument("--num_syn", type=int, default=pe_data.NUM_SYN, help="MAPLE PE_num_syn (2000; PMC 5000)")
     p.add_argument("--L_random", type=int, default=6)
     p.add_argument("--rng_seed", type=int, default=42)
     p.add_argument("--shard", type=int, default=0)
@@ -96,9 +99,8 @@ def main():
         return
 
     pe_data.check_data_root()
-    sys.path.insert(0, str(pe_data.maple_code(args.maple_dir)))
+    API = pe_data.import_maple(args.maple_dir).API  # MAPLE's own prompt + RANDOM_API (PMC: PE_M+E.py)
     from vllm import SamplingParams  # noqa: E402
-    from MAPLE import API  # noqa: E402  (MAPLE's own prompt + RANDOM_API)
     from util import set_seed  # noqa: E402
 
     set_seed(args.rng_seed)

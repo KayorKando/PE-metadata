@@ -17,6 +17,9 @@
 # One training takes about 4.5 minutes on an H100; eps 4.0 with everything is about 270 trainings (20 GPU-hours).
 #   SOURCES=maple RUNS_GLOB="maple/lam0 maple-ft/lam0" ROUNDS=last VARIANTS=full TRAIN_SEEDS="43 44" sbatch ...   # noise
 #   EPS=2.0 SOURCES=maple sbatch downstream/nano5_ntp.sbatch
+# PMC (MAPLE's pmc/utility_eval has the same NTP recipe): export PE_DATASET=pmc NANO5_DATA=/work/$USER/PE-pmc first.
+#   Train sets are 5,000 texts there, so --n 5000 (real / pool samples) and --updates 500 (= 50 epochs: 79 batches of
+#   64 in groups of 8 = 10 updates per epoch) are added; a PMC training is ~2.5x a bioRxiv one.
 # Settings (environment):
 #   EPS (4.0)
 #   SOURCES ("maple augpe real pool")  maple = $PE_DATA/quota_sweep/eps$EPS (every arm), augpe = $PE_DATA/augpe/eps$EPS,
@@ -43,15 +46,17 @@ REPO=${SLURM_SUBMIT_DIR:-$PWD}
 [ -f "$REPO/downstream/ntp.py" ] || { echo "submit from the repo root (got $REPO)"; exit 1; }
 cd "$REPO"
 source quota_sweep/nano5_lib.sh
-export PE_DATASET=biorxiv                      # MAPLE's NTP task is bioRxiv only (OpenReview: classification)
+export PE_DATASET=${PE_DATASET:-biorxiv}       # MAPLE's NTP task: bioRxiv and PMC (OpenReview: classification)
+case $PE_DATASET in biorxiv|pmc) ;; *) echo "NTP is bioRxiv only, or PMC (PE_DATASET=pmc); not $PE_DATASET"; exit 1 ;; esac
 export PE_DATA=$(nano5_data) HF_HOME=/work/$USER/hf_cache PYTHONUNBUFFERED=1
 export HF_HUB_OFFLINE=1 TRANSFORMERS_OFFLINE=1          # compute nodes have no internet
 export PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True
-if [ -f "$PE_DATA/DATASET" ] && [ "$(cat "$PE_DATA/DATASET")" != biorxiv ]; then
-  echo "the data root $PE_DATA holds $(cat "$PE_DATA/DATASET") data: unset NANO5_DATA (NTP is bioRxiv only)"; exit 1
+if [ "$(cat "$PE_DATA/DATASET" 2>/dev/null || echo biorxiv)" != "$PE_DATASET" ]; then
+  echo "the data root $PE_DATA holds $(cat "$PE_DATA/DATASET") data, not $PE_DATASET: unset NANO5_DATA" \
+       "(NTP is bioRxiv only, or PMC with PE_DATASET=pmc and its own root)"; exit 1
 fi
 OUT=$PE_DATA/ntp
-TEST=$PE_DATA/quota_sweep/test_ref_qwen.csv      # MAPLE's biorxiv_test_metadata.csv texts, same order, plus labels
+TEST=$PE_DATA/quota_sweep/test_ref_qwen.csv      # the test set (bioRxiv: MAPLE's biorxiv_test_metadata.csv) + labels
 LOGDIR=${NTP_LOGDIR:-/work/$USER/logs}; mkdir -p "$LOGDIR" "$OUT"
 
 set -f                                          # no filename expansion: RUNS_GLOB holds patterns for ntp.py
@@ -60,7 +65,7 @@ for s in $SOURCES; do
   case $s in
     maple) roots+=("$PE_DATA/quota_sweep/eps$EPS") ;;
     augpe) if [ -d "$PE_DATA/augpe/eps$EPS" ]; then roots+=("$PE_DATA/augpe/eps$EPS"); else echo "no Aug-PE runs at eps $EPS: skipped"; fi ;;
-    real) csvs+=("real=$PE_DATA/MAPLE/biorxiv/biorxiv_train_metadata.csv") ;;
+    real) csvs+=("real=$PE_DATA/$(private_csv)") ;;
     pool) csvs+=("pool_eps$EPS=$PE_DATA/round0/eps$EPS/pool.csv") ;;
     *) echo "unknown source '$s' (maple, augpe, real, pool)"; exit 1 ;;
   esac
@@ -69,6 +74,7 @@ args=(--test_csv "$TEST" --out "$OUT" --runs $RUNS_GLOB --rounds $ROUNDS --varia
       --train_seeds $TRAIN_SEEDS --sample_seeds $SAMPLE_SEEDS --token_budget "$TOKEN_BUDGET")
 [ ${#roots[@]} -eq 0 ] || args+=(--pe_root "${roots[@]}")
 [ ${#csvs[@]} -eq 0 ] || args+=(--csv "${csvs[@]}")
+[ "$PE_DATASET" = pmc ] && args+=(--n 5000 --updates 500)     # 5,000 texts per set; 50 epochs (EXTRA can override)
 args+=($EXTRA)
 set +f
 

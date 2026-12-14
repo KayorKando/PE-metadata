@@ -29,7 +29,7 @@ vemb_dir() {
     *) echo "unknown vote embedding '$1' (t5, ft, ftwc, fts<N>, ftt5, ftt5_lr<X>)" >&2; return 1 ;;
   esac
 }
-# ---- dataset (PE_DATASET: biorxiv, the default, or openreview) ----
+# ---- dataset (PE_DATASET: biorxiv, the default, openreview or pmc) ----
 # nano5_data  -> the data root: NANO5_DATA if set, else /work/$USER/PE-metadata (biorxiv) or /work/$USER/PE-<dataset>
 #               (OpenReview's root is made by openreview/nano5_setup.sh; its DATASET file guards against mix-ups)
 nano5_data() {
@@ -42,10 +42,11 @@ private_csv() {
   case ${PE_DATASET:-biorxiv} in
     biorxiv) echo MAPLE/biorxiv/biorxiv_train_metadata.csv ;;
     openreview) echo MAPLE/openreview/train_dataset_with_metadata_v4.csv ;;
-    *) echo "unknown PE_DATASET '$PE_DATASET' (biorxiv or openreview)" >&2; return 1 ;;
+    pmc) echo MAPLE/pmc/pmc_train_metadata.csv ;;            # Claude ground truth, from the Mac (pmc/mac_pmc_gt.sh)
+    *) echo "unknown PE_DATASET '$PE_DATASET' (biorxiv, openreview or pmc)" >&2; return 1 ;;
   esac
 }
-# maple_subdir -> MAPLE's folder of the dataset (biorxiv / openreview)
+# maple_subdir -> MAPLE's folder of the dataset (biorxiv / openreview / pmc)
 maple_subdir() { echo "${PE_DATASET:-biorxiv}"; }
 # dataset_flags <data root> -> DATASET_FLAGS, extra flags for quota_pe.py / augpe_pe.py:
 #   OpenReview has no fixed blind attributes; they come from the round-0 screen (blindness/pick_blind.py)

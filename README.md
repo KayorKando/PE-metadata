@@ -3,7 +3,8 @@
 Metadata drift in Private Evolution (follow-up to [MAPLE](https://github.com/elichien-google/MAPLE)).
 
 Second dataset (OpenReview): set `PE_DATASET=openreview`; setup, differences and Nano5 commands in
-[openreview/README.md](openreview/README.md). bioRxiv is the default.
+[openreview/README.md](openreview/README.md). Third dataset (PMC-Patients): `PE_DATASET=pmc`, see
+[pmc/README.md](pmc/README.md). bioRxiv is the default.
 
 Downstream task (bioRxiv next-token prediction with bert-small, MAPLE's protocol, with per-text results for the
 tail / head breakdown): [downstream/README.md](downstream/README.md).

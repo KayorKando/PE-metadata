@@ -10,7 +10,7 @@
 #   bash annotator_check/mac_claude_full.sh biorxiv status
 #   bash annotator_check/mac_claude_full.sh biorxiv fetch    # then: submit --retry_errors, status, fetch
 #   bash annotator_check/mac_claude_full.sh biorxiv push     # labels + batch state back to Nano5 (overwrites Nano5's copies)
-# openreview instead of biorxiv for the other dataset. TAG=middle|last|all for the other export tags (default first_last).
+# openreview or pmc instead of biorxiv for the other datasets. TAG=middle|last|all for the other export tags (default first_last).
 # Extra arguments go to annotate_claude.py (e.g. submit --loop 30, submit --retry_errors, count --limit 50).
 # submit and fetch run under caffeinate -i (no idle sleep while they run); keep the lid open for submit --loop.
 # Settings: NANO5 (ssh target, default kando1014@nano5.nchc.org.tw), NANO5_WORK (default /work/kando1014),
@@ -20,7 +20,7 @@
 # steps only here, never on Nano5 as well, or rows can be paid twice.
 set -eo pipefail
 usage() {
-  echo "usage: [TAG=first_last|middle|last|all] bash annotator_check/mac_claude_full.sh biorxiv|openreview pull|count|submit|status|fetch|push [args]" >&2
+  echo "usage: [TAG=first_last|middle|last|all] bash annotator_check/mac_claude_full.sh biorxiv|openreview|pmc pull|count|submit|status|fetch|push [args]" >&2
   exit 2
 }
 [ $# -ge 2 ] || usage
@@ -34,6 +34,7 @@ REPO=$(cd "$(dirname "$0")/.." && pwd)
 case "$DATASET" in
   biorxiv) ROOT=PE-metadata ;;
   openreview) ROOT=PE-openreview ;;
+  pmc) ROOT=PE-pmc ;;
   *) usage ;;
 esac
 case "$TAG" in first_last|middle|last|all) ;; *) echo "TAG must be first_last, middle, last or all (got '$TAG')" >&2; exit 2 ;; esac
@@ -41,7 +42,12 @@ REL=$ROOT/claude_full
 TEXTS=$REL/texts_$TAG.csv
 LABELS=$REL/claude_$TAG.csv
 STATE="$LABELS.jsonl $LABELS.batches.json"
-PROMPT=PE-metadata/MAPLE/biorxiv/utility_eval/extract_metadata.py      # bioRxiv's annotation prompt (MAPLE)
+# MAPLE's annotation prompt of the dataset (OpenReview: ours, in pe_data.py, nothing to pull)
+case "$DATASET" in
+  biorxiv) PROMPT=PE-metadata/MAPLE/biorxiv/utility_eval/extract_metadata.py ;;
+  pmc) PROMPT=PE-pmc/MAPLE/pmc/utility_eval/extract_metadata.py ;;
+  *) PROMPT= ;;
+esac
 
 need_key() {
   if [ -z "${ANTHROPIC_API_KEY:-}" ]; then
@@ -52,14 +58,14 @@ need_key() {
 
 case "$CMD" in
   pull)
-    want="$TEXTS $STATE"; if [ "$DATASET" = biorxiv ]; then want="$want $PROMPT"; fi
+    want="$TEXTS $STATE $PROMPT"
     tmp=$(mktemp -d); trap 'rm -rf "$tmp"' EXIT
     echo "pulling from $NANO5:$NANO5_WORK: $want"
     ssh "$NANO5" "cd $NANO5_WORK && ls -d $want 2>/dev/null | tar cf - -T -" | tar xf - -C "$tmp"
     [ -f "$tmp/$TEXTS" ] || { echo "no $NANO5_WORK/$TEXTS on Nano5: run the export job first (nano5_claude_full.sbatch export)" >&2; exit 1; }
     mkdir -p "$LOCAL/$REL"
     mv -f "$tmp/$TEXTS" "$LOCAL/$TEXTS"; echo "  $LOCAL/$TEXTS"
-    if [ -f "$tmp/$PROMPT" ]; then mkdir -p "$LOCAL/$(dirname "$PROMPT")"; mv -f "$tmp/$PROMPT" "$LOCAL/$PROMPT"; fi
+    if [ -n "$PROMPT" ] && [ -f "$tmp/$PROMPT" ]; then mkdir -p "$LOCAL/$(dirname "$PROMPT")"; mv -f "$tmp/$PROMPT" "$LOCAL/$PROMPT"; fi
     for f in $STATE; do
       [ -f "$tmp/$f" ] || continue
       if [ ! -f "$LOCAL/$f" ]; then mv "$tmp/$f" "$LOCAL/$f"; echo "  $LOCAL/$f (batch state from Nano5)"
@@ -77,7 +83,7 @@ case "$CMD" in
   count|submit|status|fetch)
     [ "$CMD" = status ] || [ -f "$LOCAL/$TEXTS" ] || { echo "no $LOCAL/$TEXTS: run pull first" >&2; exit 1; }
     A=(--csv "$LOCAL/$TEXTS" --out "$LOCAL/$LABELS")
-    if [ "$DATASET" = biorxiv ]; then A+=(--maple_dir "$LOCAL/PE-metadata/MAPLE"); fi
+    if [ -n "$PROMPT" ]; then A+=(--maple_dir "$LOCAL/$ROOT/MAPLE"); fi
     need_key
     awake=()
     if { [ "$CMD" = submit ] || [ "$CMD" = fetch ]; } && command -v caffeinate >/dev/null; then awake=(caffeinate -i); fi

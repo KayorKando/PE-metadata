@@ -12,6 +12,9 @@ Runs in the MAPLE env (vLLM). Example:
     # a sample of private texts, to measure Qwen-vs-Gemini agreement on real text:
     CUDA_VISIBLE_DEVICES=2 python reannotate/annotate_qwen.py --csv $PE_DATA/MAPLE/biorxiv/biorxiv_train_metadata.csv \
         --maple_dir $PE_DATA/MAPLE --sample 3000 --out $PE_DATA/reannotate/private_qwen.csv
+    # one shard of a large CSV per GPU (rows i, i + n, i + 2n, ...; src_index keeps the row of the input)
+    CUDA_VISIBLE_DEVICES=0 python reannotate/annotate_qwen.py --csv texts.csv --maple_dir ... --shard 0 --num_shards 4 \
+        --out shard0of4.csv
 """
 import argparse
 import json
@@ -68,6 +71,8 @@ def main():
     p.add_argument("--sample", type=int, default=0, help="random sample of N rows (0 = all)")
     p.add_argument("--seed", type=int, default=0)
     p.add_argument("--no_guided", action="store_true")
+    p.add_argument("--shard", type=int, default=0, help="label only rows shard, shard + num_shards, ... (src_index kept)")
+    p.add_argument("--num_shards", type=int, default=1)
     args = p.parse_args()
 
     df = pd.read_csv(args.csv)
@@ -75,6 +80,8 @@ def main():
     df["src_index"] = df.index  # row in the text-filtered input, for joining back
     if args.sample and args.sample < len(df):
         df = df.sample(n=args.sample, random_state=args.seed).reset_index(drop=True)
+    if args.num_shards > 1:
+        df = df.iloc[args.shard::args.num_shards].reset_index(drop=True)
 
     from transformers import AutoTokenizer
     from vllm import LLM, SamplingParams

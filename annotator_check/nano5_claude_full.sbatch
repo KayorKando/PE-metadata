@@ -15,7 +15,7 @@
 # annotator_check/mac_claude_full.sh. Nano5's queues refuse CPU-only jobs, so this job holds one GPU it does not use.
 # From the repo root on the login node (sbatch passes the environment and the arguments after the script name):
 #   sbatch annotator_check/nano5_claude_full.sbatch export                     # bioRxiv, rounds first_last
-#   PE_DATASET=openreview sbatch annotator_check/nano5_claude_full.sbatch export
+#   PE_DATASET=openreview sbatch annotator_check/nano5_claude_full.sbatch export        # pmc likewise (pmc/README.md)
 #   TAG=middle sbatch annotator_check/nano5_claude_full.sbatch export --eps 4.0 --families maple maple-ft 'augpe*'
 #   sbatch annotator_check/nano5_claude_full.sbatch analyze                    # every claude_*.csv of the dataset
 # TAG (first_last | middle | last | all, default first_last) is the export's --rounds; analyze reads all tags.
@@ -33,7 +33,11 @@ export PE_DATASET=${PE_DATASET:-biorxiv}
 export PE_DATA=$(nano5_data) PYTHONUNBUFFERED=1
 export OMP_NUM_THREADS=${SLURM_CPUS_PER_TASK:-8}
 OUT=$PE_DATA/claude_full
-PILOT=$PE_DATA/annotator_pilot/eps4.0/sample_claude.csv
+# Claude labels made before this relabel: the pilot's sample; PMC: the ground-truth test labels (pmc/mac_pmc_gt.sh)
+PRE=()
+for f in "$PE_DATA/annotator_pilot/eps4.0/sample_claude.csv" "$PE_DATA/MAPLE/pmc/pmc_test_labels_claude.csv"; do
+  [ -f "$f" ] && PRE+=("$f")
+done
 stamp() { echo "[$(date '+%F %T')] $*"; }
 stamp "job ${SLURM_JOB_ID:-?} on $(hostname): $CMD $PE_DATASET (data $PE_DATA, out $OUT, tag $TAG) $*"
 module load miniconda3/24.11.1
@@ -41,14 +45,13 @@ eval "$(conda shell.bash hook)"
 conda activate "/work/$USER/envs/${ENV_NAME:-pe-metadata}"
 mkdir -p "$OUT"
 if [ "$CMD" = export ]; then
-  skip=(); [ -f "$PILOT" ] && skip=(--skip_labelled "$PILOT")
+  skip=(); [ ${#PRE[@]} -eq 0 ] || skip=(--skip_labelled "${PRE[@]}")
   python annotator_check/claude_full.py export --data "$PE_DATA" --out "$OUT" --rounds "$TAG" "${skip[@]}" "$@"
   stamp "done: $OUT/texts_$TAG.csv. Next, on the Mac: TAG=$TAG bash annotator_check/mac_claude_full.sh $PE_DATASET pull"
 else
   shopt -s nullglob
   labels=("$OUT"/claude_*.csv)
   [ ${#labels[@]} -gt 0 ] || { echo "no $OUT/claude_*.csv: push the labels from the Mac first (mac_claude_full.sh ... push)" >&2; exit 1; }
-  pilot=(); [ -f "$PILOT" ] && pilot=("$PILOT")
-  python annotator_check/claude_full.py analyze --data "$PE_DATA" --out "$OUT" --labels "${labels[@]}" "${pilot[@]}" "$@"
+  python annotator_check/claude_full.py analyze --data "$PE_DATA" --out "$OUT" --labels "${labels[@]}" "${PRE[@]}" "$@"
   stamp "done: $OUT/analysis/REPORT.md"
 fi

@@ -1,6 +1,6 @@
 """Dataset layer: which MAPLE dataset a process works on, and everything about it that the PE code needs.
 
-The dataset is set by the environment variable PE_DATASET: biorxiv (default) or openreview. Each process
+The dataset is set by the environment variable PE_DATASET: biorxiv (default), openreview or pmc. Each process
 works on one dataset; the Nano5 scripts export PE_DATASET and point PE_DATA at that dataset's own data root
 (which holds a DATASET marker file, see check_data_root).
 
@@ -23,8 +23,20 @@ OpenReview specifics (MAPLE repo, openreview/):
   - eps 4 and 2: MAPLE's script runs T = 2 (3 votes). We run T = 4 (5 votes, as on bioRxiv) with the noise
     scaled by sqrt(5/3), which keeps the PE budget rho_PE exactly (Gaussian composition: rho = votes / (2 sigma^2)).
     eps 1: MAPLE's T = 2. eps inf: T = 9, no noise.
+
+PMC-Patients specifics (MAPLE repo, pmc/: code only, no data; see pmc/README.md):
+  - MAPLE ships no PMC data or AIM metadata. pmc/prepare_data.py splits PMC-Patients V2 into 240,294 private texts
+    (the n behind MAPLE's PMC noise multipliers and ACTG-ARL's train set) + 5,000 val + 5,000 test; every
+    ground-truth label (private set -> AIM, val, test) comes from Claude with MAPLE's PMC prompt
+    (pmc/utility_eval/extract_metadata.py), as Gemini's do on bioRxiv / OpenReview; Qwen labels the round-0 pool
+    (ft embedder) and, in the loop, the survivors. pmc/run_aim.py fits AIM on the private labels (rho_AIM = 0.1 rho).
+  - MAPLE's main module is pmc/MAPLE/PE_M+E.py (not MAPLE.py): import_maple() loads it under the name MAPLE.
+  - MAPLE's PMC runs: 5,000 synthetic texts (PE_num_syn), T = 4 at eps 4 / 2 / 1 (5 votes), T = 9 at inf.
+  - the vote is not class-conditional (one label id), as on bioRxiv.
 """
+import importlib.util
 import os
+import sys
 from functools import lru_cache
 from pathlib import Path
 
@@ -58,6 +70,7 @@ _CFG = {
         annot_max_tokens=512,
         private="biorxiv_train_metadata.csv", test="biorxiv_test_metadata.csv", val="biorxiv_valid_metadata.csv",
         aim="biorxiv_train_metadata_aim_eps{eps}_(1,9).csv",
+        maple_module="MAPLE.py", num_syn=2000,
     ),
     "openreview": dict(
         dir="openreview",
@@ -75,6 +88,28 @@ _CFG = {
         annot_max_tokens=768,           # 12 attributes with long option strings
         private="train_dataset_with_metadata_v4.csv", test="test_dataset_with_metadata_v4.csv",
         val="val_dataset_with_metadata_v4.csv", aim="openreview_train_metadata_aim_eps{eps}_(1,9).csv",
+        maple_module="MAPLE.py", num_syn=2000,
+    ),
+    "pmc": dict(
+        dir="pmc",
+        metadata=["medical_specialty", "clinical_focus", "patient_age_group", "condition_chronicity",
+                  "narrative_structure", "primary_intervention_type", "diagnostic_certainty", "patient_outcome",
+                  "word_count"],
+        label_attrs=[],
+        # MAPLE pmc/MAPLE/main_experiment.sh, PE_M+E.py runs: T = 4 (5 votes) at every finite eps. These are
+        # privacy.pe_noise(eps, n=240294, votes=5): rho_PE = 0.9 rho, delta = 1/n (tests/pmc_cases.py checks it)
+        eps={"4.0": (4, 2.8298179991433448), "2.0": (4, 5.279735441365229), "1.0": (4, 9.982961895455777),
+             "inf": (9, 0.0)},
+        # MAPLE pmc/MAPLE/main_experiment.sh, PE.py (Aug-PE) runs
+        augpe_eps={"4.0": (9, 3.5575676151673346), "2.0": (9, 6.597507733016656), "1.0": (9, 12.408984498128014),
+                   "inf": (9, 0.0)},
+        blind=None,                     # chosen on the round-0 pool, as on OpenReview -> $PE_DATA/blind.json
+        ft_backbone="biomedbert",
+        annot_max_tokens=512,
+        private="pmc_train_metadata.csv", test="pmc_test_metadata.csv", val="pmc_valid_metadata.csv",
+        aim="pmc_train_metadata_aim_eps{eps}_(1,9).csv",
+        maple_module="PE_M+E.py",       # MAPLE's PMC main module (MAPLE.py's counterpart)
+        num_syn=5000,                   # MAPLE PE_M+E.py default PE_num_syn (ACTG-ARL's PMC sets are 5,000 too)
     ),
 }
 CFG = _CFG[DATASET]
@@ -86,6 +121,7 @@ AUGPE_EPS_SETTINGS = CFG["augpe_eps"]
 DEFAULT_BLIND = CFG["blind"]
 FT_BACKBONE = CFG["ft_backbone"]
 ANNOT_MAX_TOKENS = CFG["annot_max_tokens"]
+NUM_SYN = CFG["num_syn"]                 # K: survivors per round (MAPLE PE_num_syn)
 # attributes the blind screen may pick: the AIM attributes the quota has a target for, minus the vote's classes
 BLIND_CANDIDATES = [a for a in METADATA if a not in LABEL_ATTRS]
 
@@ -98,6 +134,26 @@ def data_dir(maple_dir):
 def maple_code(maple_dir):
     """MAPLE's code dir of this dataset (MAPLE.py, PE.py, util.py)."""
     return data_dir(maple_dir) / "MAPLE"
+
+
+def import_maple(maple_dir):
+    """MAPLE's main module of this dataset (prompts, API), imported as `MAPLE`: MAPLE.py for bioRxiv / OpenReview,
+    PE_M+E.py for PMC (a name `import` cannot load). Puts its folder on sys.path first (it does `from util import`).
+    A module already registered as MAPLE (an earlier call, or a test stub) is returned as is."""
+    code = maple_code(maple_dir)
+    if str(code) not in sys.path:
+        sys.path.insert(0, str(code))
+    if "MAPLE" in sys.modules:
+        return sys.modules["MAPLE"]
+    spec = importlib.util.spec_from_file_location("MAPLE", code / CFG["maple_module"])
+    mod = importlib.util.module_from_spec(spec)
+    sys.modules["MAPLE"] = mod
+    try:
+        spec.loader.exec_module(mod)
+    except BaseException:
+        sys.modules.pop("MAPLE", None)
+        raise
+    return mod
 
 
 def _read(path):
@@ -147,6 +203,8 @@ def load_aim(maple_dir, eps):
     at eps = inf (non-private reference). OpenReview: with PE.LABEL_ID."""
     if eps == "inf":
         df = _read(data_dir(maple_dir) / CFG["private"])
+        if "label_ok" in df:            # PMC: rows the annotator could not label carry no metadata
+            df = df[df["label_ok"].astype(bool)].reset_index(drop=True)
     else:
         df = _read(data_dir(maple_dir) / CFG["aim"].format(eps=f"{float(eps):.1f}"))
     return add_label_id(df, maple_dir)
@@ -252,4 +310,5 @@ def check_data_root(root=None):
     have = marker.read_text().strip() if marker.exists() else "biorxiv"
     if have != DATASET:
         raise SystemExit(f"PE_DATASET={DATASET} but the data root {root} holds '{have}' data: point PE_DATA "
-                         f"(NANO5_DATA on Nano5) at the {DATASET} root (openreview: bash openreview/nano5_setup.sh)")
+                         f"(NANO5_DATA on Nano5) at the {DATASET} root (openreview: bash openreview/nano5_setup.sh; "
+                         f"pmc: bash pmc/nano5_setup.sh)")

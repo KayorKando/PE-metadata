@@ -107,7 +107,7 @@ def main():
     p.add_argument("--seed", type=int, default=0)
     p.add_argument("--test_ref", required=True, help="Qwen-labelled test set (made by quota_pe.py --prep_only)")
     p.add_argument("--out", required=True)
-    p.add_argument("--K", type=int, default=2000, help="MAPLE PE_num_syn")
+    p.add_argument("--K", type=int, default=pe_data.NUM_SYN, help="MAPLE PE_num_syn (PMC 5000)")
     p.add_argument("--L", type=int, default=6, help="MAPLE PE_L_random")
     p.add_argument("--T", type=int, default=None, help="override the number of PE rounds for this eps")
     p.add_argument("--noise", type=float, default=None, help="override the noise multiplier for this eps")
