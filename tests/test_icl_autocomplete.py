@@ -302,7 +302,7 @@ def stub_bin(tmp_path, log):
 def test_nano5_icl_sbatch(tmp_path):
     log = tmp_path / "calls.log"
     b = stub_bin(tmp_path, log)
-    work, llm = tmp_path / "work", tmp_path / "models" / "Meta-Llama-3-8B"
+    work, llm = tmp_path / "work", tmp_path / "models" / "Llama-3.1-8B"
     (work / "augpe" / "eps4.0").mkdir(parents=True)
     llm.mkdir(parents=True)
     env = {**os.environ, "PATH": f"{b}:{os.environ['PATH']}", "NANO5_DATA": str(work), "USER": "tester",
@@ -319,7 +319,7 @@ def test_nano5_icl_sbatch(tmp_path):
     shards, summary = [c for c in calls if "--shard" in c], calls[-1]
     assert len(shards) == 2 and "downstream/summarize_icl.py" in summary
     assert sorted(c[1] for c in shards) == ["CUDA=2", "CUDA=5"] and all(c[2] == "OFFLINE=1" for c in calls)
-    out = f"{work}/icl_ac/Meta-Llama-3-8B_p64_c1024"
+    out = f"{work}/icl_ac/Llama-3.1-8B_p64_c1024"
     for i, c in enumerate(sorted(shards, key=lambda c: c[c.index("--shard") + 1])):
         assert c[c.index("--shard") + 1] == str(i) and c[c.index("--num_shards") + 1] == "2"
         assert c[c.index("--pe_root") + 1:c.index("--pe_root") + 3] == [f"{work}/quota_sweep/eps4.0", f"{work}/augpe/eps4.0"]
@@ -337,7 +337,7 @@ def test_nano5_icl_sbatch(tmp_path):
                CUDA_VISIBLE_DEVICES="0", PREFIX="128", MIN_TEXT="160")
     assert run().returncode == 0
     (c,) = [l.split() for l in log.read_text().splitlines() if "--shard" in l]
-    assert c[c.index("--out") + 1] == f"{work}/icl_ac/Meta-Llama-3-8B_p128_c1024_min160_test200"
+    assert c[c.index("--out") + 1] == f"{work}/icl_ac/Llama-3.1-8B_p128_c1024_min160_test200"
     assert c[c.index("--max_test") + 1] == "200" and c[c.index("--min_text_tokens") + 1] == "160"
     assert c[c.index("--prefix_tokens") + 1] == "128"
     assert c[c.index("--pe_root") + 1:c.index("--pe_root") + 2] == [f"{work}/quota_sweep/eps4.0"]
@@ -388,7 +388,7 @@ def test_nano5_icl_setup(tmp_path):
     b = stub_bin(tmp_path, log)
     (b / "curl").write_text(CURL)
     (b / "curl").chmod(0o755)
-    dest = tmp_path / "models" / "Meta-Llama-3-8B"
+    dest = tmp_path / "models" / "Llama-3.1-8B"
     env = {**os.environ, "PATH": f"{b}:{os.environ['PATH']}", "WORK": str(tmp_path / "work"), "USER": "tester",
            "DEST": str(dest), "CURL_LOG": str(log), "MISSING": "special_tokens_map.json model.safetensors",
            "NANO5_DATA": str(tmp_path / "work" / "PE-metadata")}

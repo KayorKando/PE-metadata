@@ -144,7 +144,7 @@ the set covers the real data (diversity). Design: the advisor's sketch of 2026-1
 | `rand` | random demos of the same set (in-domain text without relevance) |
 | `zeroshot` | no demos; once per output root; the baseline of every gain |
 | score | zero-shot NLL minus NLL on the same target tokens, nats per token (> 0: the demos help); also top-1 accuracy. See "Length" below |
-| LLM | Meta-Llama-3-8B base (outside Qwen / Gemini / Claude); no chat template. Knowledge cutoff March 2023, before the bioRxiv abstracts (April 2023 – August 2024, the range Hou et al. 2025 chose for this model): it should not have seen the test texts. Llama-3.1 (cutoff December 2023) and newer models (Gemma 4: January 2025) may have |
+| LLM | Llama-3.1-8B base (outside Qwen / Gemini / Claude); no chat template. Knowledge cutoff December 2023 overlaps the first months of the bioRxiv abstracts (April 2023 – August 2024). A seen text cannot favour one set (the gain is paired), but it leaves the demos less to add (smaller, noisier gain): the pilot checks that real demos still help. Clean alternative: `LLM_REPO=meta-llama/Meta-Llama-3-8B` (cutoff March 2023) |
 | reference sets | `real` = 2,000 random private training texts (upper bound, not private), `pool` = round-0 pool (before any vote) |
 
 Also per text: `sim_top1` (cosine of the query to its nearest set text = coverage) and `sim_used` (mean cosine of the
@@ -164,7 +164,7 @@ columns: `gain_tok` (all tokens pooled) and `gain_text` (every text weighted equ
 
 ```bash
 cd ~/PE-metadata && git pull
-# once: the LLM (~16 GB) into /work/$USER/models with curl (no Python on the login node). Llama-3 is gated:
+# once: the LLM (~16 GB) into /work/$USER/models with curl (no Python on the login node). Llama-3.1 is gated:
 # accept its license on huggingface.co first, then pass a read token (used for this download only).
 hfsquota
 HF_TOKEN=hf_xxx bash downstream/nano5_icl_setup.sh
@@ -177,14 +177,14 @@ for P in 32 64 128; do
   PREFIX=$P MIN_TEXT=160 MAX_TEST=200 SOURCES="maple real" RUNS_GLOB="maple/lam0 maple-ft/lam0" SAMPLE_SEEDS=0 \
     sbatch --job-name=icl-pilot-p$P --time=00:40:00 downstream/nano5_icl.sbatch
 done
-cat /work/$USER/PE-metadata/icl_ac/Meta-Llama-3-8B_p{32,64,128}_c1024_min160_test200/ICL.md
+cat /work/$USER/PE-metadata/icl_ac/Llama-3.1-8B_p{32,64,128}_c1024_min160_test200/ICL.md
 
 # 2. eps 4: t5 and ft vote (5 seeds each), Aug-PE, real and pool (5 samples each), retr + rand
 sbatch --gres=gpu:4 --cpus-per-task=32 --mem=256G downstream/nano5_icl.sbatch
 
 # summary by hand (every job also writes it at its end)
 module load miniconda3/24.11.1 && eval "$(conda shell.bash hook)" && conda activate /work/$USER/envs/maple
-python downstream/summarize_icl.py --root /work/$USER/PE-metadata/icl_ac/Meta-Llama-3-8B_p64_c1024 \
+python downstream/summarize_icl.py --root /work/$USER/PE-metadata/icl_ac/Llama-3.1-8B_p64_c1024 \
   --test_ref /work/$USER/PE-metadata/quota_sweep/test_ref_qwen.csv
 tar czf ~/icl_results.tgz -C /work/$USER/PE-metadata icl_ac        # small: per-text CSVs, no model output
 ```

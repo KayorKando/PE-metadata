@@ -38,11 +38,12 @@ Design: the advisor's sketch of 2026-11-24 (project doc claude/advisor-notes-202
                Encoder embeddings are cached in --cache_dir (default $PE_DATA/cache), float16, keyed by the
                encoder and the texts: a set is embedded once for all modes and prefix lengths.
   LLM          a base model outside the generator (Qwen) and the truth annotators (Gemini, Claude), from a local
-               folder (downstream/nano5_icl_setup.sh). No chat template. Default Meta-Llama-3-8B: its knowledge cutoff
-               (March 2023) is before the bioRxiv abstracts (April 2023 - August 2024, chosen by Hou et al. 2025 for
-               this model), so it should not have seen the test texts. Llama-3.1 (cutoff December 2023) and newer models
-               may have, which would shrink the gain (the prefix alone recalls a memorised text). Prompts must fit
-               the LLM's context (8,192 for Llama-3: checked before scoring).
+               folder (downstream/nano5_icl_setup.sh). No chat template. Default Llama-3.1-8B (base). Its knowledge cutoff
+               (December 2023) overlaps the first months of the bioRxiv abstracts (April 2023 - August 2024), so it may
+               have seen some test texts. That cannot favour one demo set (the gain is paired: same LLM, same texts),
+               but a remembered text leaves the demos less to add, which shrinks the gain and adds noise; the pilot
+               checks that real demos still help. Meta-Llama-3-8B (cutoff March 2023, the model the bioRxiv data
+               were chosen for) is the clean alternative. Prompts must fit the LLM's context (checked before scoring).
 
 Output, one dir per (demo set, mode), resumable (a dir with result.json is skipped):
   <out>/config.json                                  LLM, P, C, min_cont, header, test set; later calls must match
@@ -56,8 +57,8 @@ position bucket b: k_b<b> (target tokens in it), nll_b<b>, c_b<b> (top-1 hits).
 
     python downstream/icl_autocomplete.py --pe_root $PE_DATA/quota_sweep/eps4.0 $PE_DATA/augpe/eps4.0 \\
         --runs 'maple/lam0*' 'maple-ft/lam0*' 'seed*' --csv real=$PE_DATA/MAPLE/biorxiv/biorxiv_train_metadata.csv \\
-        --test_csv $PE_DATA/quota_sweep/test_ref_qwen.csv --llm /work/$USER/models/Meta-Llama-3-8B \\
-        --out $PE_DATA/icl_ac/Meta-Llama-3-8B_p64_c1024 [--shard 0 --num_shards 4]
+        --test_csv $PE_DATA/quota_sweep/test_ref_qwen.csv --llm /work/$USER/models/Llama-3.1-8B \\
+        --out $PE_DATA/icl_ac/Llama-3.1-8B_p64_c1024 [--shard 0 --num_shards 4]
 """
 import argparse
 import hashlib
@@ -284,7 +285,7 @@ def parse(argv=None):
     p.add_argument("--test_csv", required=True, help="real test texts, e.g. $PE_DATA/quota_sweep/test_ref_qwen.csv")
     p.add_argument("--max_test", type=int, default=0, help="only the first N test rows (pilot); 0 = all")
     p.add_argument("--out", required=True, help="output root; one root per (LLM, P, C, test set)")
-    p.add_argument("--llm", default="meta-llama/Meta-Llama-3-8B", help="base LM: local folder or hub name")
+    p.add_argument("--llm", default="meta-llama/Llama-3.1-8B", help="base LM: local folder or hub name")
     p.add_argument("--dtype", default="bfloat16", choices=["bfloat16", "float16", "float32"])
     p.add_argument("--dataset", default=os.environ.get("PE_DATASET", "biorxiv"), choices=sorted(HEADERS))
     p.add_argument("--header", default=None, help="text before every demo and the query (default: by --dataset)")

@@ -2,7 +2,7 @@
 # LOGIN node, once, from the repo root:   HF_TOKEN=hf_... bash downstream/nano5_icl_setup.sh
 # Downloads the base LLM of the ICL autocomplete task into /work/$USER/models/<name> with curl (no Python runs here:
 # NCHC rule, see downstream/README.md), then checks the retriever in hf_cache and the data the job reads.
-#   LLM_REPO (meta-llama/Meta-Llama-3-8B)  a gated repo: accept its license on huggingface.co with your account first,
+#   LLM_REPO (meta-llama/Llama-3.1-8B)   a gated repo: accept its license on huggingface.co with your account first,
 #                                        then make a read token (Settings > Access Tokens) and pass it as HF_TOKEN.
 #                                        The token is used for this download only and is not stored.
 #   Without access: LLM_REPO=allenai/OLMo-2-1124-7B (open, no token; outside Qwen / Gemini, but its training data are
@@ -11,7 +11,7 @@
 # Check `hfsquota` first (/work quota 100 GB). curl resumes a cut download (-C -): run the script again.
 set -eo pipefail
 WORK=${WORK:-/work/$USER}
-LLM_REPO=${LLM_REPO:-meta-llama/Meta-Llama-3-8B}
+LLM_REPO=${LLM_REPO:-meta-llama/Llama-3.1-8B}
 DEST=${DEST:-$WORK/models/$(basename "$LLM_REPO")}
 EPS=${EPS:-4.0}
 [ -f downstream/nano5_icl_setup.sh ] || { echo "run from the repo root"; exit 1; }
