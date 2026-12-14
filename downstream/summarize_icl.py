@@ -30,7 +30,7 @@ Written to --out (default: <root>):
                     with the paired difference to the baseline
   ICL.md            the main tables
 
-    python downstream/summarize_icl.py --root $PE_DATA/icl_ac/Llama-3.1-8B_p64_c1024 \\
+    python downstream/summarize_icl.py --root $PE_DATA/icl_ac/Meta-Llama-3-8B_p64_c1024 \\
         --test_ref $PE_DATA/quota_sweep/test_ref_qwen.csv
 """
 import argparse

@@ -27,7 +27,7 @@
 #                          private), pool = random texts of the round-0 pool (before any vote)
 #   RUNS_GLOB ("maple/lam0* maple-ft/lam0* seed*")   ROUNDS ("last")
 #   MODES ("retr rand")    RETRIEVER (gte; specter2, tfidf)    RAND_SEEDS (0)    SAMPLE_SEEDS ("0 1 2 3 4")
-#   LLM (/work/$USER/models/Llama-3.1-8B)   PREFIX (64)   CONT (1024: the target is the rest of the text, at most this)
+#   LLM (/work/$USER/models/Meta-Llama-3-8B)   PREFIX (64)   CONT (1024: the target is the rest of the text, at most this)
 #   MIN_CONT (32)   MIN_TEXT (0; e.g. 160 keeps the same test texts for PREFIX 32, 64 and 128)
 #   BUDGET (2048)  DEMO_MAX (512)  K (16)   MAX_TEST (0 = all test texts; > 0: the first N, its own output root)
 #   EXTRA (more flags for icl_autocomplete.py, e.g. --clean_demos)
@@ -43,7 +43,7 @@ MODES=${MODES:-retr rand}
 RETRIEVER=${RETRIEVER:-gte}
 RAND_SEEDS=${RAND_SEEDS:-0}
 SAMPLE_SEEDS=${SAMPLE_SEEDS:-0 1 2 3 4}
-LLM=${LLM:-/work/$USER/models/Llama-3.1-8B}
+LLM=${LLM:-/work/$USER/models/Meta-Llama-3-8B}
 PREFIX=${PREFIX:-64}; CONT=${CONT:-1024}; MIN_CONT=${MIN_CONT:-32}; MIN_TEXT=${MIN_TEXT:-0}
 BUDGET=${BUDGET:-2048}; DEMO_MAX=${DEMO_MAX:-512}; K=${K:-16}
 MAX_TEST=${MAX_TEST:-0}
