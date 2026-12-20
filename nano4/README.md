@@ -49,6 +49,11 @@ bash nano4/setup.sh models          # ~16 GB to /work/$USER/hf_cache, then 65.5 
 bash nano4/setup.sh check           # every line should say ok
 ```
 
+## 4–5 in one command: `bash chain/nano4.sh`
+After step 3 this submits everything below at once, chained: smoke test → prep (only if the smoke test passed) →
+PE t5 and ft × 5 seeds (only if the prep passed) → Claude export (when the runs ended). `DRY=1 bash chain/nano4.sh`
+prints the plan first. The steps below are the same jobs one at a time.
+
 ## 4. Compute node: smoke test (~10 min, one GPU)
 ```bash
 J=$(sbatch --parsable nano4/smoke.sbatch); echo $J
