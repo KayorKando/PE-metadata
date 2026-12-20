@@ -34,10 +34,16 @@ def stubs(tmp, squeue=""):
     return b
 
 
-def pmc_root(work):
+BASE = ["MAPLE/pmc/pmc_train_metadata.csv", "MAPLE/pmc/pmc_valid_metadata.csv", "MAPLE/pmc/pmc_test_metadata.csv",
+        "MAPLE/pmc/MAPLE/PE.py"]
+AIM = [f"MAPLE/pmc/pmc_train_metadata_aim_eps{e}_(1,9).csv" for e in ("4.0", "2.0", "1.0")]
+PREP4 = ["blind.json", "quota_sweep/test_ref_qwen.csv", "round0/eps4.0/pool.csv", "reannotate/eps4.0/pool_qwen.csv",
+         "vote_embedding/eps4.0/normsoftmax/heads.pt"]
+
+
+def pmc_root(work, files=BASE):
     r = work / "PE-pmc"
-    for f in ["blind.json", "quota_sweep/test_ref_qwen.csv", "MAPLE/pmc/pmc_train_metadata.csv", "MAPLE/pmc/MAPLE/PE.py",
-              "MAPLE/pmc/pmc_train_metadata_aim_eps2.0_(1,9).csv", "MAPLE/pmc/pmc_train_metadata_aim_eps1.0_(1,9).csv"]:
+    for f in files:
         (r / f).parent.mkdir(parents=True, exist_ok=True)
         (r / f).write_text("x\n")
     (r / "DATASET").write_text("pmc\n")
@@ -66,56 +72,73 @@ def dep(j):
     return kind, set(ids.split(":")) - {""}
 
 
-def test_nano5_chain(tmp_path):
+def test_nano5_chain_from_nothing(tmp_path):
+    """Only the ground truth on disk (the 12/15 chain left nothing): AIM -> eps-4 prep -> eps-4 PE are added."""
     root = pmc_root(tmp_path / "work")
     r, jobs = run("chain/nano5.sh", tmp_path, PMC_ROOT=str(root))
     assert r.returncode == 0, r.stdout + r.stderr
     j = by_name(jobs)
-    assert len(jobs) == 24 and len(j) == 24                   # 2 classification + 3 preps + 6 PE + 2 Aug-PE + 11 scorers
+    assert len(jobs) == 28 and len(j) == 28      # 2 classification, AIM, 4 preps, 8 PE, 2 Aug-PE, 11 scorers
     ids = {n: str(x["id"]) for n, x in j.items()}
     # classification: the check first, everything after it (only if it succeeded)
     assert dep(j["or-cls-check"]) == ("", set()) and dep(j["or-cls"]) == ("afterok", {ids["or-cls-check"]})
     assert j["or-cls-check"]["env"].get("SOURCES") == "maple" and "PE_DATASET" not in j["or-cls"]["env"]
     assert j["or-cls-check"]["env"]["RUNS_GLOB"] == "maple/lam0 maple/lam0_seed1"
-    # PMC: prep -> PE (ok) per eps; Aug-PE -> Aug-PE + ft (ok)
+    # eps 4: AIM -> prep -> PE
+    aim, p4 = ids["pmc-aim"], ids["pmc-prep-eps4.0"]
+    assert dep(j["pmc-aim"]) == ("", set()) and dep(j["pmc-prep-eps4.0"]) == ("afterok", {aim})
+    pe4 = {ids[n] for n in ("pmc-pe4.0-t5-lam0", "pmc-pe4.0-ft-lam0")}
+    assert all(dep(j[n]) == ("afterok", {p4}) for n in ("pmc-pe4.0-t5-lam0", "pmc-pe4.0-ft-lam0"))
+    # other eps: prep after AIM; PE after its prep and the eps-4 prep (blind.json, test reference)
     for e in ["2.0", "1.0", "inf"]:
         p = j[f"pmc-prep-eps{e}"]
-        assert dep(p) == ("", set()) and p["env"]["EPS"] == e and p["env"]["SHARDS"] == "4"
+        assert dep(p) == ("afterok", {aim}) and p["env"]["EPS"] == e and p["env"]["SHARDS"] == "4"
         assert p["env"]["PE_DATASET"] == "pmc" and p["env"]["NANO5_DATA"] == str(root)
         pe = [x for x in jobs if x["name"].startswith(f"pmc-pe{e}-")]
         assert sorted(x["name"] for x in pe) == [f"pmc-pe{e}-ft-lam0", f"pmc-pe{e}-t5-lam0"]
-        assert all(dep(x) == ("afterok", {ids[f"pmc-prep-eps{e}"]}) for x in pe)
+        assert all(dep(x) == ("afterok", {ids[f"pmc-prep-eps{e}"], p4}) for x in pe)
         assert all(x["env"]["RUNS"].count(";") == 4 for x in pe)                       # 5 seeds per job
         assert dep(j[f"pmc-mauve-eps{e}"]) == ("afterany", {str(x["id"]) for x in pe})
         assert dep(j[f"pmc-ntp-eps{e}"]) == ("afterany", {str(x["id"]) for x in pe})
         assert j[f"pmc-ntp-eps{e}"]["env"]["VARIANTS"] == "full len256"
     assert any(a.startswith("--time=12:00:00") for a in j["pmc-peinf-t5-lam0"]["args"])
     aug, augft = j["pmc-augpe-eps4.0"], j["pmc-augpe-ft-eps4.0"]
-    assert dep(aug) == ("", set()) and dep(augft) == ("afterok", {ids["pmc-augpe-eps4.0"]})
+    assert dep(aug) == ("afterok", {p4}) and dep(augft) == ("afterok", {ids["pmc-augpe-eps4.0"]})
     assert augft["env"]["VOTE_EMB"] == "ft"
-    # scorers of eps 4: nothing queued from 12/15, so MAUVE starts at once and NTP waits for Aug-PE
-    assert dep(j["pmc-mauve-eps4.0"]) == ("", set()) and dep(j["pmc-ntp-eps4.0"]) == ("afterany", {ids["pmc-augpe-eps4.0"]})
+    assert dep(j["pmc-mauve-eps4.0"]) == ("afterany", pe4)
+    assert dep(j["pmc-ntp-eps4.0"]) == ("afterany", pe4 | {ids["pmc-augpe-eps4.0"]})
     assert j["pmc-mauve-augpe"]["env"]["MAUVE_ROOT"] == f"{root}/augpe/eps4.0" and j["pmc-mauve-augpe"]["env"]["RUNS_GLOB"] == "seed*"
     assert dep(j["pmc-mauve-augpe-ft"]) == ("afterany", {ids["pmc-augpe-ft-eps4.0"]})
     runs = {str(x["id"]) for x in jobs if x["name"].startswith(("pmc-pe", "pmc-augpe"))}
     assert dep(j["pmc-claude-export"]) == ("afterany", runs) and j["pmc-claude-export"]["args"][-1] == "export"
     manifest = list((tmp_path / "logs").glob("chain-nano5-*.tsv"))
-    assert len(manifest) == 1 and len(manifest[0].read_text().splitlines()) == 24
+    assert len(manifest) == 1 and len(manifest[0].read_text().splitlines()) == 28
     assert "scancel $(cut -f1" in r.stdout
 
 
-def test_nano5_chain_waits_for_queued_eps4_jobs_and_refuses_doubles(tmp_path):
-    root = pmc_root(tmp_path / "work")
-    for f in ["blind.json", "MAPLE/pmc/pmc_train_metadata_aim_eps1.0_(1,9).csv"]:
-        (root / f).unlink()                                    # still to be made by the queued 12/15 jobs
+def test_nano5_chain_skips_what_exists(tmp_path):
+    """AIM files and the eps-4 prep outputs exist: no AIM / eps-4 prep job; eps-4 PE (no DONE files) right away."""
+    root = pmc_root(tmp_path / "work", BASE + AIM + PREP4)
+    r, jobs = run("chain/nano5.sh", tmp_path, PMC_ROOT=str(root), PARTS="pmc")
+    assert r.returncode == 0, r.stdout + r.stderr
+    j = by_name(jobs)
+    assert "pmc-aim" not in j and "pmc-prep-eps4.0" not in j and len(jobs) == 24
+    assert dep(j["pmc-pe4.0-t5-lam0"]) == ("", set()) and dep(j["pmc-prep-eps2.0"]) == ("", set())
+    assert dep(j["pmc-pe2.0-t5-lam0"]) == ("afterok", {str(j["pmc-prep-eps2.0"]["id"])})
+    assert dep(j["pmc-augpe-eps4.0"]) == ("", set())
+
+
+def test_nano5_chain_waits_for_queued_jobs_and_refuses_doubles(tmp_path):
+    root = pmc_root(tmp_path / "work", BASE + AIM)                # blind.json etc. still to come from the queued prep
     queue = "556 pmc-prep-eps4.0\n557 pmc-pe4.0-t5-lam0\n558 pmc-pe4.0-ft-lam0\n900 or-other\n"
     r, jobs = run("chain/nano5.sh", tmp_path, squeue=queue, PMC_ROOT=str(root), PARTS="pmc")
     assert r.returncode == 0, r.stdout + r.stderr
     j = by_name(jobs)
-    assert "or-cls" not in j and len(jobs) == 22
-    assert dep(j["pmc-prep-eps2.0"]) == ("afterok", {"556"}) and dep(j["pmc-augpe-eps4.0"]) == ("afterok", {"556"})
-    assert dep(j["pmc-mauve-eps4.0"]) == ("afterany", {"556", "557", "558"})
-    assert dep(j["pmc-ntp-eps4.0"]) == ("afterany", {"556", "557", "558", str(j["pmc-augpe-eps4.0"]["id"])})
+    assert "or-cls" not in j and len(jobs) == 22 and not any(n.startswith(("pmc-pe4.0", "pmc-prep-eps4.0", "pmc-aim")) for n in j)
+    assert dep(j["pmc-prep-eps2.0"]) == ("", set()) and dep(j["pmc-augpe-eps4.0"]) == ("afterok", {"556"})
+    assert dep(j["pmc-pe2.0-ft-lam0"]) == ("afterok", {str(j["pmc-prep-eps2.0"]["id"]), "556"})
+    assert dep(j["pmc-mauve-eps4.0"]) == ("afterany", {"557", "558"})
+    assert dep(j["pmc-ntp-eps4.0"]) == ("afterany", {"557", "558", str(j["pmc-augpe-eps4.0"]["id"])})
     assert {"557", "558"} <= dep(j["pmc-claude-export"])[1]
     # this chain's own jobs already queued: stop (FORCE=1 overrides); the dry run only warns
     queue2 = queue + "777 pmc-prep-eps2.0\n"
@@ -123,18 +146,18 @@ def test_nano5_chain_waits_for_queued_eps4_jobs_and_refuses_doubles(tmp_path):
     assert r.returncode == 1 and "already queued (777)" in r.stdout and jobs == []
     r, jobs = run("chain/nano5.sh", tmp_path, squeue=queue2, PMC_ROOT=str(root), PARTS="pmc", FORCE="1")
     assert r.returncode == 0 and len(jobs) == 22
-    # nothing queued and a file missing: stop before submitting anything
-    r, jobs = run("chain/nano5.sh", tmp_path, PMC_ROOT=str(root), PARTS="pmc")
-    assert r.returncode == 1 and "missing" in r.stdout and "blind.json" in r.stdout and jobs == []
     # one part at a time: the PMC part is not stopped by queued classification jobs, and the reverse
-    (root / "blind.json").write_text("x\n")
-    (root / "MAPLE/pmc/pmc_train_metadata_aim_eps1.0_(1,9).csv").write_text("x\n")
-    r, jobs = run("chain/nano5.sh", tmp_path, squeue="800 or-cls\n801 or-cls-check\n", PMC_ROOT=str(root), PARTS="pmc")
+    r, jobs = run("chain/nano5.sh", tmp_path, squeue=queue + "800 or-cls\n801 or-cls-check\n", PMC_ROOT=str(root),
+                  PARTS="pmc")
     assert r.returncode == 0 and len(jobs) == 22
     r, jobs = run("chain/nano5.sh", tmp_path, squeue="802 pmc-prep-eps2.0\n", PMC_ROOT=str(root), PARTS="cls")
     assert r.returncode == 0 and [x["name"] for x in jobs] == ["or-cls-check", "or-cls"]
     r, jobs = run("chain/nano5.sh", tmp_path, squeue="800 or-cls\n", PMC_ROOT=str(root), PARTS="cls")
     assert r.returncode == 1 and jobs == []
+    # the ground truth missing: stop before submitting anything
+    (root / "MAPLE/pmc/pmc_test_metadata.csv").unlink()
+    r, jobs = run("chain/nano5.sh", tmp_path, PMC_ROOT=str(root), PARTS="pmc")
+    assert r.returncode == 1 and "pmc_test_metadata.csv" in r.stdout and jobs == []
     r, _ = run("chain/nano5.sh", tmp_path, PARTS="foo")
     assert r.returncode == 1 and "PARTS" in r.stdout
 
@@ -143,7 +166,7 @@ def test_nano5_dry_run_submits_nothing(tmp_path):
     root = pmc_root(tmp_path / "work")
     r, jobs = run("chain/nano5.sh", tmp_path, PMC_ROOT=str(root), DRY="1")
     assert r.returncode == 0, r.stdout + r.stderr
-    assert jobs == [] and "DRY RUN" in r.stdout and r.stderr.count("[dry] sbatch") == 24
+    assert jobs == [] and "DRY RUN" in r.stdout and r.stderr.count("[dry] sbatch") == 28
     assert "pmc-augpe-ft-eps4.0" in r.stdout and "afterok:900" in r.stdout
 
 
