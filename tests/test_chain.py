@@ -154,6 +154,12 @@ def test_nano5_chain_waits_for_queued_jobs_and_refuses_doubles(tmp_path):
     assert r.returncode == 0 and [x["name"] for x in jobs] == ["or-cls-check", "or-cls"]
     r, jobs = run("chain/nano5.sh", tmp_path, squeue="800 or-cls\n", PMC_ROOT=str(root), PARTS="cls")
     assert r.returncode == 1 and jobs == []
+    # jobs left from a failed chain (DependencyNeverSatisfied): stop and say how to cancel them; not waited for
+    stuck = "556 pmc-prep-eps4.0 DependencyNeverSatisfied\n557 pmc-pe4.0-t5-lam0 DependencyNeverSatisfied\n"
+    r, jobs = run("chain/nano5.sh", tmp_path, squeue=stuck, PMC_ROOT=str(root), PARTS="pmc")
+    assert r.returncode == 1 and "scancel 556 557" in r.stdout and jobs == []
+    r, jobs = run("chain/nano5.sh", tmp_path, squeue=stuck, PMC_ROOT=str(root), PARTS="pmc", DRY="1")
+    assert r.returncode == 0 and "scancel 556 557" in r.stdout and "pmc-prep-eps4.0" in r.stdout   # dry: planned anew
     # the ground truth missing: stop before submitting anything
     (root / "MAPLE/pmc/pmc_test_metadata.csv").unlink()
     r, jobs = run("chain/nano5.sh", tmp_path, PMC_ROOT=str(root), PARTS="pmc")

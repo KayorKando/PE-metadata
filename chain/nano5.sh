@@ -31,6 +31,7 @@ if [[ " $PARTS " == *" pmc "* ]]; then
   re+=('pmc-(prep-eps(2\.0|1\.0|inf)|pe(2\.0|1\.0|inf)-.*|augpe(-ft)?-eps4\.0|mauve-.*|ntp-.*|claude-export)')
 fi
 guard "^($(IFS='|'; echo "${re[*]}"))$"
+dead '^(or-cls.*|pmc-.*)$'
 
 if [[ " $PARTS " == *" cls "* ]]; then
   echo "== OpenReview classification (data /work/$USER/PE-openreview)"

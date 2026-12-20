@@ -16,6 +16,7 @@ unset PE_DATASET NANO5_DATA GEN_TP GEN_MODEL
 source chain/lib.sh
 [ -s "$ROOT/GENERATOR" ] || { echo "no 32B data root $ROOT yet: bash nano4/setup.sh models"; exit 1; }
 guard '^(nano4-smoke|prep-gen32b|pe-(t5|ft)-lam0|gen32b-claude-export)$'
+dead '^(nano4-smoke|prep-gen32b|pe-.*|gen32b-claude-export)$'
 echo "== 32B generator, bioRxiv eps 4 (root $ROOT, partition $SBATCH_PARTITION)"
 sub nano4-smoke afterok "" -- nano4/smoke.sbatch
 S=$JOB

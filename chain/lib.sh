@@ -26,9 +26,21 @@ trap 'rc=$?; if [ $rc -ne 0 ] && [ -z "$DRY" ] && [ -s "$MANIFEST" ]; then
   echo "STOPPED after submitting $(grep -c . "$MANIFEST") job(s), listed in $MANIFEST"
   echo "take them out: scancel \$(cut -f1 $MANIFEST)   then fix and rerun"; fi' EXIT
 
-# queued <regex> -> ids (colon list) of your queued / running jobs whose names match
+# queued <regex> -> ids (colon list) of your queued / running jobs whose names match, except those that can never
+# start (pending with reason DependencyNeverSatisfied: a job they wait for failed)
 queued() {                                    # read-only: also in a dry run
-  squeue -u "$USER" -h -o "%i %200j" 2>/dev/null | RE="$1" awk '$2 ~ ENVIRON["RE"] {print $1}' | paste -sd: - || true
+  squeue -u "$USER" -h -o "%i %200j %r" 2>/dev/null | \
+    RE="$1" awk '$2 ~ ENVIRON["RE"] && $3 !~ /DependencyNeverSatisfied/ {print $1}' | paste -sd: - || true
+}
+# dead <regex>: stop if jobs of these names wait for a failed job: they never start, and new jobs must not wait for them
+dead() {
+  local d
+  d=$(squeue -u "$USER" -h -o "%i %200j %r" 2>/dev/null | \
+      RE="$1" awk '$2 ~ ENVIRON["RE"] && $3 ~ /DependencyNeverSatisfied/ {print $1}' | paste -sd' ' - || true)
+  [ -z "$d" ] && return 0
+  echo "jobs that will never start (a job they wait for failed): $d"
+  echo "take them out first:  scancel $d"
+  [ -n "$DRY" ] || exit 1
 }
 # guard <regex>: stop if jobs this chain would submit are already queued (no double submission)
 guard() {

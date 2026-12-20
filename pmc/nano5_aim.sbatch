@@ -31,5 +31,8 @@ echo "[$(date '+%F %T')] job ${SLURM_JOB_ID:-?} pmc AIM eps ${todo[*]} on $(host
 module load "${CONDA_MODULE:-miniconda3/24.11.1}"   # Nano4: CONDA_MODULE if its name differs
 eval "$(conda shell.bash hook)"
 conda activate "${AIM_ENV:-/work/$USER/envs/aim}"
+# every third-party module MAPLE's aim/ code imports, before AIM starts (job 530771 died on more_itertools)
+python -c "import absl, attr, jax, mbi, more_itertools, numpy, pandas, scipy" || {
+  echo "the AIM env lacks a module: ${AIM_ENV:-/work/$USER/envs/aim}/bin/pip install more-itertools (login node)"; exit 1; }
 python pmc/run_aim.py --maple_dir "$PE_DATA/MAPLE" --eps "${todo[@]}"
 echo "[$(date '+%F %T')] done. Next: the prep jobs (pmc/README.md)"
