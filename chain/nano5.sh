@@ -23,7 +23,12 @@ unset PE_DATASET NANO5_DATA GEN_TP GEN_MODEL     # each part sets its own datase
 source chain/lib.sh
 
 for p in $PARTS; do case $p in cls|pmc) ;; *) echo "PARTS: cls and / or pmc (got $p)"; exit 1 ;; esac; done
-guard '^(or-cls(-check)?|pmc-(prep-eps(2\.0|1\.0|inf)|pe(2\.0|1\.0|inf)-.*|augpe(-ft)?-eps4\.0|mauve-.*|ntp-.*|claude-export))$'
+re=()                                             # only the requested parts: PARTS=pmc runs fine while or-cls is queued
+if [[ " $PARTS " == *" cls "* ]]; then re+=('or-cls(-check)?'); fi
+if [[ " $PARTS " == *" pmc "* ]]; then
+  re+=('pmc-(prep-eps(2\.0|1\.0|inf)|pe(2\.0|1\.0|inf)-.*|augpe(-ft)?-eps4\.0|mauve-.*|ntp-.*|claude-export)')
+fi
+guard "^($(IFS='|'; echo "${re[*]}"))$"
 
 if [[ " $PARTS " == *" cls "* ]]; then
   echo "== OpenReview classification (data /work/$USER/PE-openreview)"

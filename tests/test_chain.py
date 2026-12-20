@@ -126,6 +126,15 @@ def test_nano5_chain_waits_for_queued_eps4_jobs_and_refuses_doubles(tmp_path):
     # nothing queued and a file missing: stop before submitting anything
     r, jobs = run("chain/nano5.sh", tmp_path, PMC_ROOT=str(root), PARTS="pmc")
     assert r.returncode == 1 and "missing" in r.stdout and "blind.json" in r.stdout and jobs == []
+    # one part at a time: the PMC part is not stopped by queued classification jobs, and the reverse
+    (root / "blind.json").write_text("x\n")
+    (root / "MAPLE/pmc/pmc_train_metadata_aim_eps1.0_(1,9).csv").write_text("x\n")
+    r, jobs = run("chain/nano5.sh", tmp_path, squeue="800 or-cls\n801 or-cls-check\n", PMC_ROOT=str(root), PARTS="pmc")
+    assert r.returncode == 0 and len(jobs) == 22
+    r, jobs = run("chain/nano5.sh", tmp_path, squeue="802 pmc-prep-eps2.0\n", PMC_ROOT=str(root), PARTS="cls")
+    assert r.returncode == 0 and [x["name"] for x in jobs] == ["or-cls-check", "or-cls"]
+    r, jobs = run("chain/nano5.sh", tmp_path, squeue="800 or-cls\n", PMC_ROOT=str(root), PARTS="cls")
+    assert r.returncode == 1 and jobs == []
     r, _ = run("chain/nano5.sh", tmp_path, PARTS="foo")
     assert r.returncode == 1 and "PARTS" in r.stdout
 
