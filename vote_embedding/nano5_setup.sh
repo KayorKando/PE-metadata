@@ -14,7 +14,7 @@ export HF_HOME=$WORK/hf_cache
 PE_DATA=$WORK/PE-metadata
 mkdir -p "$WORK/logs" "$HF_HOME" "$PE_DATA/reannotate/eps$EPS/results/biomedbert" "$PE_DATA/cache"
 
-module load miniconda3/24.11.1
+module load "${CONDA_MODULE:-miniconda3/24.11.1}"   # Nano4: CONDA_MODULE if its name differs
 eval "$(conda shell.bash hook)"
 # env, pip cache and conda package cache in /work (/home is only 100 GB; vLLM + torch envs are ~10-15 GB each)
 export PIP_CACHE_DIR=$WORK/.cache/pip CONDA_PKGS_DIRS=$WORK/.conda/pkgs

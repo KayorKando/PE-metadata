@@ -24,7 +24,7 @@ REPO=${SLURM_SUBMIT_DIR:-$PWD}
 
 echo "===== Job $SLURM_JOB_ID start @ $(date) on $(hostname), repo $(git -C "$REPO" rev-parse --short HEAD 2>/dev/null) ====="
 nvidia-smi -L
-module load miniconda3/24.11.1
+module load "${CONDA_MODULE:-miniconda3/24.11.1}"   # Nano4: CONDA_MODULE if its name differs
 eval "$(conda shell.bash hook)"
 conda activate "/work/$USER/envs/$ENV_NAME"
 export PYTHONUNBUFFERED=1

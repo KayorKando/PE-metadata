@@ -14,7 +14,7 @@ for id in "$MODEL" "openai-community/$MODEL"; do
     if [ -d "$src" ] && [ ! -e "$HF_HOME/hub/$d" ]; then ln -s "$src" "$HF_HOME/hub/$d"; echo "linked $src"; fi
   done
 done
-module load miniconda3/24.11.1
+module load "${CONDA_MODULE:-miniconda3/24.11.1}"   # Nano4: CONDA_MODULE if its name differs
 eval "$(conda shell.bash hook)"
 conda activate "$WORK/envs/${MAPLE_ENV_NAME:-maple}"
 TRUST=False; case $MODEL in *gte-*) TRUST=True ;; esac      # gte's modeling code is remote code (Alibaba-NLP/new-impl)

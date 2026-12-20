@@ -48,7 +48,7 @@ done
 echo "MAPLE openreview data: ok"
 
 # 3. models (download in the maple env: it runs generation, annotation, PE and MAUVE)
-module load miniconda3/24.11.1
+module load "${CONDA_MODULE:-miniconda3/24.11.1}"   # Nano4: CONDA_MODULE if its name differs
 eval "$(conda shell.bash hook)"
 conda activate "$WORK/envs/${MAPLE_ENV_NAME:-maple}"
 python - "$QWEN" <<'PY'

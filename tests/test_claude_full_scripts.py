@@ -155,6 +155,12 @@ def test_api_commands_argv_per_dataset_and_tag(tmp_path):
     (c,) = lines(log, "PY")
     assert "KEY=set annotate_claude.py status" in c and "claude_all.csv" in c
 
+    r, log = mac(tmp_path, "biorxiv", "adopt", "--batch", "msgbatch_x", TAG="middle")   # no texts needed either
+    assert r.returncode == 0, r.stdout + r.stderr
+    (c,) = lines(log, "PY")
+    assert "annotate_claude.py adopt --csv" in c and c.endswith("--batch msgbatch_x")
+    assert not lines(log, "CAFFEINATE")
+
 
 def test_push_sends_labels_and_state_in_one_login(tmp_path):
     rem, loc = tmp_path / "remote", tmp_path / "local"

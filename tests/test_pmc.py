@@ -167,3 +167,14 @@ def test_mac_ground_truth_script(tmp_path):
     assert f"--labels {d}/claude/pmc_texts_claude.csv" in fin and "--annotator claude" in fin
     (ssh,) = [l for l in calls if l.startswith("SSH")]
     assert "/work/kando1014/PE-pmc/MAPLE/pmc" in ssh and "curl" not in " ".join(calls).lower()
+
+
+def test_sbatch_headers_respect_nano5_cpu_limit():
+    """Nano5 refuses a job with more than 12 CPUs per GPU (2026-12-15: pmc/nano5_aim.sbatch asked for 16 on 1 GPU)."""
+    import re
+    for f in sorted(REPO.glob("*/*.sbatch")):
+        head = f.read_text()
+        cpus = re.search(r"^#SBATCH --cpus-per-task=(\d+)", head, re.M)
+        gpus = re.search(r"^#SBATCH --gres=gpu:(\d+)", head, re.M)
+        if cpus and gpus:
+            assert int(cpus.group(1)) <= 12 * int(gpus.group(1)), f"{f.relative_to(REPO)}: {cpus.group(0)} / {gpus.group(0)}"

@@ -46,7 +46,7 @@ dataset_flags "$PE_DATA"
 echo "===== Job ${SLURM_JOB_ID:-?} ($PE_DATASET): Aug-PE ($VOTE_EMB vote) eps $EPS, seeds ${seeds[*]} on GPUs ${gpus[*]}, start @ $(date) on $(hostname)," \
      "repo $(git rev-parse --short HEAD 2>/dev/null) ====="
 nvidia-smi -L
-module load miniconda3/24.11.1
+module load "${CONDA_MODULE:-miniconda3/24.11.1}"   # Nano4: CONDA_MODULE if its name differs
 eval "$(conda shell.bash hook)"
 conda activate "/work/$USER/envs/$ENV_NAME"
 

@@ -96,7 +96,7 @@ threads=$(( ${SLURM_CPUS_PER_TASK:-$((8 * n))} / n ))
 echo "===== Job ${SLURM_JOB_ID:-?}: ICL autocomplete eps $EPS, $PE_DATASET, sources: $SOURCES, runs: $RUNS_GLOB, rounds: $ROUNDS," \
      "modes: $MODES, LLM $LLM, out $OUT, $n shard(s), start @ $(date) on $(hostname), repo $(git rev-parse --short HEAD 2>/dev/null) ====="
 nvidia-smi -L
-module load miniconda3/24.11.1
+module load "${CONDA_MODULE:-miniconda3/24.11.1}"   # Nano4: CONDA_MODULE if its name differs
 eval "$(conda shell.bash hook)"
 conda activate "/work/$USER/envs/$ENV_NAME"
 

@@ -24,6 +24,9 @@
 # eps = inf: true metadata, no vote noise (non-private reference). From the repo root:
 #   for e in 1.0 2.0 inf; do EPS=$e sbatch --job-name=prep-eps$e quota_sweep/nano5_prep_eps.sbatch; done
 #   EPS=2.0 GROUP_BY=lam VOTE_EMBS="t5 ft" LAMS=0 SEEDS="0 1 2 3 4" AFTER=<prep job> bash quota_sweep/nano5_pe_submit.sh
+# Generator (step 1 only; step 2 labels with Qwen2.5-7B whatever made the pool): the data root's GENERATOR file
+# (nano5_lib.sh gen_model). GEN_TP = GPUs per shard (vLLM tensor parallel): ask SHARDS x GEN_TP GPUs, e.g. a 32B model
+#   NANO5_DATA=<its root> SHARDS=2 GEN_TP=2 EPS=4.0 sbatch --gres=gpu:4 --cpus-per-task=32 --mem=256G --time=04:00:00 ...
 # Finished steps are skipped on a rerun.
 set -eo pipefail
 EPS=${EPS:?set EPS (1.0, 2.0 or inf)}
@@ -34,27 +37,33 @@ source quota_sweep/nano5_lib.sh
 export PE_DATASET=${PE_DATASET:-biorxiv}
 export PE_DATA=$(nano5_data) HF_HOME=/work/$USER/hf_cache PYTHONUNBUFFERED=1
 export HF_HUB_OFFLINE=1 TRANSFORMERS_OFFLINE=1 PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True
+GEN_MODEL=$(gen_model "$PE_DATA")
+GEN_TP=${GEN_TP:-1}
 R0=$PE_DATA/round0/eps$EPS
 RA=$PE_DATA/reannotate/eps$EPS
 VE=$PE_DATA/vote_embedding/eps$EPS/normsoftmax
 mkdir -p "$R0" "$RA"
 stamp() { echo "[$(date '+%F %T')] $*"; }
-stamp "job ${SLURM_JOB_ID:-?} $PE_DATASET eps $EPS on $(hostname), repo $(git rev-parse --short HEAD 2>/dev/null), data $PE_DATA"
-module load miniconda3/24.11.1
+stamp "job ${SLURM_JOB_ID:-?} $PE_DATASET eps $EPS on $(hostname), repo $(git rev-parse --short HEAD 2>/dev/null), data $PE_DATA," \
+  "generator $GEN_MODEL x $GEN_TP GPU(s)"
+module load "${CONDA_MODULE:-miniconda3/24.11.1}"   # Nano4: CONDA_MODULE if its name differs
 eval "$(conda shell.bash hook)"
 
 conda activate "/work/$USER/envs/${MAPLE_ENV_NAME:-maple}"
 SHARDS=${SHARDS:-1}
+GEN=(--model_id "$GEN_MODEL" --tp "$GEN_TP")
 if [ ! -s "$R0/pool.csv" ]; then
   stamp "1. round-0 pool ($SHARDS shard(s))"
   if [ "$SHARDS" = 1 ]; then
-    [ -s "$R0/pool_shard0of1.csv" ] || python gen_round0.py --maple_dir "$PE_DATA/MAPLE" --eps "$EPS" --shard 0 --num_shards 1 --out "$R0"
+    [ -s "$R0/pool_shard0of1.csv" ] || python gen_round0.py --maple_dir "$PE_DATA/MAPLE" --eps "$EPS" --shard 0 --num_shards 1 \
+      --out "$R0" "${GEN[@]}"
   else
+    GPU_LIST=${CUDA_VISIBLE_DEVICES:-$(seq -s, 0 $((SHARDS * GEN_TP - 1)))}
     pids=()
     for ((i = 0; i < SHARDS; i++)); do
       [ -s "$R0/pool_shard${i}of$SHARDS.csv" ] && continue
-      CUDA_VISIBLE_DEVICES=$i python gen_round0.py --maple_dir "$PE_DATA/MAPLE" --eps "$EPS" --shard "$i" \
-        --num_shards "$SHARDS" --out "$R0" > "$R0/gen_shard${i}of$SHARDS.log" 2>&1 &
+      CUDA_VISIBLE_DEVICES=$(gpu_slice "$GPU_LIST" "$i" "$GEN_TP") python gen_round0.py --maple_dir "$PE_DATA/MAPLE" --eps "$EPS" \
+        --shard "$i" --num_shards "$SHARDS" --out "$R0" "${GEN[@]}" > "$R0/gen_shard${i}of$SHARDS.log" 2>&1 &
       pids+=($!)
     done
     fail=0

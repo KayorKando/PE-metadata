@@ -6,10 +6,10 @@
 #SBATCH --nodes=1
 #SBATCH --ntasks-per-node=1
 #SBATCH --gres=gpu:1
-#SBATCH --cpus-per-task=16
-#SBATCH --mem=128G
+#SBATCH --cpus-per-task=12
+#SBATCH --mem=64G
 #SBATCH --output=/work/%u/logs/%x-%j.out
-# PMC step 4: AIM metadata at eps 4, 2, 1 on the Qwen labels of the private set (pmc/run_aim.py, MAPLE's aim/ code,
+# PMC step 4: AIM metadata at eps 4, 2, 1 on the Claude labels of the private set (pmc/run_aim.py, MAPLE's aim/ code,
 # rho_AIM = 0.1 rho). CPU work; the queue still needs one GPU. After the ground truth is on Nano5
 # (Mac: bash pmc/mac_pmc_gt.sh push):
 #   sbatch pmc/nano5_aim.sbatch                     # or EPS="4.0" for one level
@@ -28,7 +28,7 @@ for e in ${EPS:-4.0 2.0 1.0}; do
 done
 [ ${#todo[@]} -gt 0 ] || { echo "nothing to do"; exit 0; }
 echo "[$(date '+%F %T')] job ${SLURM_JOB_ID:-?} pmc AIM eps ${todo[*]} on $(hostname), data $PE_DATA"
-module load miniconda3/24.11.1
+module load "${CONDA_MODULE:-miniconda3/24.11.1}"   # Nano4: CONDA_MODULE if its name differs
 eval "$(conda shell.bash hook)"
 conda activate "${AIM_ENV:-/work/$USER/envs/aim}"
 python pmc/run_aim.py --maple_dir "$PE_DATA/MAPLE" --eps "${todo[@]}"

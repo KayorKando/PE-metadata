@@ -44,7 +44,7 @@ done
 echo "MAPLE pmc + aim code: ok"
 
 # 2. AIM env (MAPLE README: a separate env, python 3.12, mbi 1.0.0)
-module load miniconda3/24.11.1
+module load "${CONDA_MODULE:-miniconda3/24.11.1}"   # Nano4: CONDA_MODULE if its name differs
 eval "$(conda shell.bash hook)"
 if [ ! -x "$AIM_ENV/bin/python" ]; then
   conda create -y -p "$AIM_ENV" python=3.12

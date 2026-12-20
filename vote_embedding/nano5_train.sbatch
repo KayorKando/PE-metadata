@@ -30,7 +30,7 @@ cd "$REPO"
 source quota_sweep/nano5_lib.sh
 echo "===== Job ${SLURM_JOB_ID:-?} start @ $(date) on $(hostname), repo $(git rev-parse --short HEAD 2>/dev/null): $VARIANTS ====="
 nvidia-smi -L
-module load miniconda3/24.11.1
+module load "${CONDA_MODULE:-miniconda3/24.11.1}"   # Nano4: CONDA_MODULE if its name differs
 eval "$(conda shell.bash hook)"
 conda activate "/work/$USER/envs/$ENV_NAME"
 export PE_DATASET=${PE_DATASET:-biorxiv}      # OpenReview: ft = SciBERT (train_embedder.py default per dataset)

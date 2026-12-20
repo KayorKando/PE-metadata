@@ -38,9 +38,15 @@ PRE=()
 for f in "$PE_DATA/annotator_pilot/eps4.0/sample_claude.csv" "$PE_DATA/MAPLE/pmc/pmc_test_labels_claude.csv"; do
   [ -f "$f" ] && PRE+=("$f")
 done
+# EXTRA_LABELS: more Claude label files (space-separated, globs allowed), e.g. another root's claude_*.csv, so a root
+# of another generator (generator/README.md) reuses the test-set labels instead of relabelling the test texts
+for f in $EXTRA_LABELS; do
+  [ -f "$f" ] || { echo "EXTRA_LABELS: no file $f" >&2; exit 1; }
+  PRE+=("$f")
+done
 stamp() { echo "[$(date '+%F %T')] $*"; }
 stamp "job ${SLURM_JOB_ID:-?} on $(hostname): $CMD $PE_DATASET (data $PE_DATA, out $OUT, tag $TAG) $*"
-module load miniconda3/24.11.1
+module load "${CONDA_MODULE:-miniconda3/24.11.1}"   # Nano4: CONDA_MODULE if its name differs
 eval "$(conda shell.bash hook)"
 conda activate "/work/$USER/envs/${ENV_NAME:-pe-metadata}"
 mkdir -p "$OUT"

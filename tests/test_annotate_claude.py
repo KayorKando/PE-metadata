@@ -1,6 +1,7 @@
 """annotate_claude.py with a fake Anthropic client (no network, no key): request parameters, token prices, the sync
 path through gemini_pilot analyze, and the batch path (submit -> status -> fetch -> retry of failed rows)."""
 import json
+from datetime import datetime, timezone
 from types import SimpleNamespace as NS
 
 import numpy as np
@@ -24,20 +25,34 @@ def message(text, stop="end_turn", read=100, write=0, inp=50, out=20):
     return NS(content=[NS(type="text", text=text)], stop_reason=stop, usage=usage)
 
 
+class APIConnectionError(Exception):          # same class name as the SDK's: annotate_claude matches on the name
+    pass
+
+
 class FakeBatches:
+    """fail: one entry per create call, None (ok), "lost" (batch created, response lost) or "down" (not created)."""
     def __init__(self, owner):
-        self.owner, self.store, self.created = owner, {}, []
+        self.owner, self.store, self.created, self.when, self.fail = owner, {}, [], {}, []
 
     def create(self, requests):
+        mode = self.fail.pop(0) if self.fail else None
+        if mode == "down":
+            raise APIConnectionError("Server disconnected without sending a response.")
         bid = f"msgbatch_{len(self.created) + 1}"
         self.store[bid] = list(requests)
         self.created.append(bid)
+        self.when[bid] = datetime.now(timezone.utc)
+        if mode == "lost":
+            raise APIConnectionError("Server disconnected without sending a response.")
         return NS(id=bid)
 
     def retrieve(self, bid):
         n = len(self.store[bid])
-        return NS(processing_status="ended",
+        return NS(id=bid, created_at=self.when[bid], processing_status="ended",
                   request_counts=NS(processing=0, succeeded=n, errored=0, canceled=0, expired=0))
+
+    def list(self, limit=20):
+        return [self.retrieve(b) for b in reversed(self.created)]
 
     def results(self, bid):
         for r in self.store[bid]:
@@ -234,3 +249,64 @@ def test_count_dry_run_and_fatal(tmp_path, capsys):
     with pytest.raises(SystemExit, match="BadRequestError: thinking.type"):
         C.main(["sync", *common], client=fake)
     assert not (tmp_path / "o.csv.jsonl").exists() or not (tmp_path / "o.csv.jsonl").read_text().strip()
+
+
+def batch_setup(tmp_path, monkeypatch):
+    import annotate_claude as C
+    monkeypatch.setattr(C.time, "sleep", lambda s: None)
+    monkeypatch.setattr(C, "MAX_BATCH_REQUESTS", 10)
+    maple = fake_maple(tmp_path)
+    pd.DataFrame({"text": [f"abstract number {i} " + "x" * i for i in range(30)]}).to_csv(tmp_path / "in.csv", index=False)
+    fake = FakeClient(lambda p: (json.dumps(labels_for(p.split("Text: ", 1)[1].rsplit("\nJSON:", 1)[0])), "end_turn"))
+    common = ["--csv", str(tmp_path / "in.csv"), "--out", str(tmp_path / "out.csv"), "--maple_dir", str(maple)]
+    return C, fake, common
+
+
+def test_lost_batch_create_is_adopted_not_resent(tmp_path, monkeypatch, capsys):
+    C, fake, common = batch_setup(tmp_path, monkeypatch)
+    fake.batches.fail = [None, "lost", "down"]       # batch 2: created but its response lost; batch 3: first try down
+    C.main(["submit", *common], client=fake)
+    assert fake.batches.created == ["msgbatch_1", "msgbatch_2", "msgbatch_3"]        # no second copy of batch 2
+    st = json.loads((tmp_path / "out.csv.batches.json").read_text())
+    assert [b["id"] for b in st["batches"]] == fake.batches.created
+    assert sorted(i for b in st["batches"] for i in b["rows"]) == list(range(1, 30))  # row 0 was the preflight
+    printed = capsys.readouterr().out
+    assert "msgbatch_2 has 10 requests and was created after the call: adopting it" in printed
+    assert "not created; retry 1/3" in printed
+    C.main(["fetch", *common], client=fake)
+    assert "30 ok" in capsys.readouterr().out
+
+
+def test_create_gives_up_after_retries(tmp_path, monkeypatch):
+    C, fake, common = batch_setup(tmp_path, monkeypatch)
+    fake.batches.fail = [None, "down", "down"]
+    with pytest.raises(APIConnectionError):
+        C.main(["submit", *common, "--retries", "1"], client=fake)
+    st = json.loads((tmp_path / "out.csv.batches.json").read_text())
+    assert [b["id"] for b in st["batches"]] == ["msgbatch_1"]                        # saved before the failure
+
+
+def test_max_batch_mb_cuts_batches():
+    import annotate_claude as C
+    reqs = [{"custom_id": f"r{i}", "params": {"t": "x" * 1000}} for i in range(10)]
+    assert [len(c) for c in C.chunks(iter(reqs), 3500)] == [3, 3, 3, 1]
+    assert [len(c) for c in C.chunks(iter(reqs))] == [10]
+
+
+def test_orphans_and_adopt(tmp_path, monkeypatch, capsys):
+    C, fake, common = batch_setup(tmp_path, monkeypatch)
+    out = ["--out", str(tmp_path / "out.csv")]
+    C.main(["submit", *common], client=fake)
+    lost = fake.batches.create(requests=fake.batches.store["msgbatch_2"][:4]).id     # a create whose response was lost
+    capsys.readouterr()
+    C.main(["orphans", *out], client=fake)
+    printed = capsys.readouterr().out
+    assert lost in printed and "1 batch(es)" in printed and "msgbatch_1 " not in printed
+    C.main(["adopt", *out, "--batch", lost], client=fake)
+    st = json.loads((tmp_path / "out.csv.batches.json").read_text())
+    assert st["batches"][-1]["id"] == lost and st["batches"][-1]["rows"] == [11, 12, 13, 14]
+    assert st["batches"][-1]["adopted"] and not st["batches"][-1]["fetched"]
+    with pytest.raises(SystemExit):
+        C.main(["adopt", *out, "--batch", lost], client=fake)                       # already there
+    C.main(["fetch", *common], client=fake)
+    assert "30 ok" in capsys.readouterr().out

@@ -20,7 +20,9 @@ label id (pe_data.num_sample_per_id, from the private label counts). The quota r
 AIM marginals of that id as its target. Blind attributes come from --blind_json (blindness/pick_blind.py on the
 round-0 pool). area and recommendation are reported as jsd_label_mean and left out of jsd_other_mean.
 
-One GPU per run: vLLM (generation + Qwen annotation share one engine) and sentence-t5.
+One GPU per run: vLLM (generation + Qwen annotation share one engine) and sentence-t5. A larger generator
+(--model_id, generator/README.md) runs its engine on --tp GPUs; then the in-loop eval labels come from that model too,
+so its in-loop JSD is not comparable with Qwen2.5-7B runs (word_count and MAUVE are): evaluate with Claude labels.
 Resumable: finished rounds are reloaded and the run continues after the last one.
 
 Example:
@@ -145,6 +147,7 @@ def main():
     p.add_argument("--T", type=int, default=None, help="override MAPLE's number of PE rounds for this eps")
     p.add_argument("--noise", type=float, default=None, help="override MAPLE's noise multiplier for this eps")
     p.add_argument("--model_id", default="Qwen/Qwen2.5-7B-Instruct")
+    p.add_argument("--tp", type=int, default=1, help="GPUs for the vLLM engine (tensor parallel); embedders use the first")
     p.add_argument("--gpu_mem", type=float, default=0.5,
                    help="vLLM gpu_memory_utilization; the rest is for sentence-t5 + the classifier annotator")
     p.add_argument("--emb_batch", type=int, default=32, help="sentence-t5 (and ft vote embedding) batch size")
@@ -181,7 +184,7 @@ def main():
     rng = np.random.default_rng(args.seed)
     tok = AutoTokenizer.from_pretrained(args.model_id)
     llm = LLM(model=args.model_id, max_model_len=32768, gpu_memory_utilization=args.gpu_mem,
-              logits_processors=[SuppressChineseLogitsProcessor], seed=args.seed)
+              logits_processors=[SuppressChineseLogitsProcessor], seed=args.seed, tensor_parallel_size=args.tp)
     var_sp = SamplingParams(temperature=1.0, top_p=0.95, max_tokens=1024)
 
     loop_ann = make_annotator(args.loop_annotator, args.maple_dir, llm=llm, model=args.model_id,

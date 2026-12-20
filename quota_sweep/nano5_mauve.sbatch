@@ -37,7 +37,7 @@ IFS=',' read -ra gpus <<< "${CUDA_VISIBLE_DEVICES:-0}"
 n=${#gpus[@]}
 threads=$(( ${SLURM_CPUS_PER_TASK:-$((8 * n))} / n ))
 echo "===== Job ${SLURM_JOB_ID:-?} ($PE_DATASET): MAUVE with $MODEL on $ROOT/$RUNS_GLOB, $n shard(s), start @ $(date) on $(hostname) ====="
-module load miniconda3/24.11.1
+module load "${CONDA_MODULE:-miniconda3/24.11.1}"   # Nano4: CONDA_MODULE if its name differs
 eval "$(conda shell.bash hook)"
 conda activate "/work/$USER/envs/$ENV_NAME"
 pids=()

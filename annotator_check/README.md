@@ -101,8 +101,8 @@ Scope: round 0 + last round of every run first (`first_last`, the paper's tables
 pilot's price per text); the rounds in between (`middle`, drift curves) later if wanted. No text is paid twice: each
 export leaves out texts already exported, or labelled by the pilot. Model, prompt and settings are the pilot's.
 
-**Where each step runs.** Until 2026-12-12 every step ran as Python on the Nano5 login node; it was killed mid-run
-(most likely the 15-CPU-minute rule), and then every login of the account was cut within a minute. Now:
+**Where each step runs.** Until 2026-12-12 this runbook put every step on the Nano5 login node, which breaks Nano5's
+rules (login-node work over 15 CPU minutes is killed without warning; repeated kills can suspend the account). Now:
 - export and analyze (no internet, CPU work): a Nano5 compute node, `annotator_check/nano5_claude_full.sbatch`.
   Nano5's queues refuse CPU-only jobs, so each job holds one GPU it does not use (time limit 1 h).
 - count, submit, status, fetch (internet): the Mac, `annotator_check/mac_claude_full.sh`. Its `pull` and `push` move
@@ -140,6 +140,18 @@ bash annotator_check/mac_claude_full.sh biorxiv status             # another ter
 waves. Without `--loop`: run `submit` again once `status` shows every batch ended. The queue limit (200,000 requests at
 the lowest tier, 300,000 / 500,000 at higher ones) is per API account: if the Console shows a higher tier,
 `submit --max_queue 290000` (or 490000) sends bioRxiv at once.
+
+Batches go up in pieces of at most 50 MB (`--max_batch_mb`), about half a minute each at home. Every request carries
+the whole prompt (≈ 2,500 tokens), so bioRxiv's first wave is ≈ 2 GB of uploads. If a create call loses its
+connection, submit does not resend blindly: it waits, checks the account's recent batches, and adopts one of the
+same size created since the call (2026-12-14: before this check, a failed create of a 200 MB batch stopped submit).
+If submit stops anyway, before running it again:
+```bash
+bash annotator_check/mac_claude_full.sh biorxiv orphans                    # account batches of the last 2 days not in the state file
+bash annotator_check/mac_claude_full.sh biorxiv adopt --batch <id>         # one created at the failure time, once it has ended
+```
+Then `submit` again sends only the rows that are in no batch. Pilot batches also show in `orphans` (other output):
+never adopt those.
 
 **3. OpenReview: export and price check** (any time, e.g. while bioRxiv runs; these do not use the queue)
 ```bash

@@ -28,8 +28,13 @@ the 8 metadata columns of MAPLE's OpenReview prompt.
 
 PMC (PE_DATASET=pmc): MAPLE's pmc/MAPLE/PE_M+E.py round 0 (loaded as MAPLE by pe_data.import_maple), as bioRxiv
 otherwise: first 50 validation rows as examples, one label id, 5,000 * 7 prompts.
+
+Other generators (generator/README.md): --model_id may be a local path. MAPLE's API turns on its Chinese-token filter
+only when "Qwen" is in model_id, so keep "Qwen" in the folder name of a local Qwen model. --tp N runs the vLLM engine
+on N GPUs (tensor parallel; MAPLE's API builds the engine itself, so load_api wraps the LLM class it calls).
 """
 import argparse
+import functools
 import os
 import random
 import sys
@@ -56,6 +61,14 @@ def in_context_examples(maple_dir, num_incontext):
     return [(df_val.loc[i, METADATA].to_dict(), df_val.loc[i, "text"]) for i in idx]
 
 
+def load_api(maple_dir, tp=1):
+    """MAPLE's API class (its prompt + RANDOM_API). tp > 1: its vllm.LLM(...) call gets tensor_parallel_size=tp."""
+    maple = pe_data.import_maple(maple_dir)
+    if tp > 1:
+        maple.LLM = functools.partial(maple.LLM, tensor_parallel_size=tp)   # API.__init__ looks LLM up in MAPLE's module
+    return maple.API
+
+
 def round0_metadata(maple_dir, eps, num_syn, L_random):
     """Metadata rows of the round-0 prompts, sampled as MAPLE does (one label id 0 for bioRxiv)."""
     from util import sample_metadata_for_randomapi  # noqa: E402  (MAPLE's util.py)
@@ -74,6 +87,7 @@ def main():
     p.add_argument("--eps", default="4.0", help="AIM budget of the metadata file: 1.0, 2.0, 4.0, or inf")
     p.add_argument("--out", default=None, help="default: $PE_DATA/round0/eps<eps>")
     p.add_argument("--model_id", default="Qwen/Qwen2.5-7B-Instruct")
+    p.add_argument("--tp", type=int, default=1, help="GPUs for the vLLM engine (tensor parallel)")
     p.add_argument("--num_incontext", type=int, default=50)
     p.add_argument("--n_sample", type=int, default=10)
     p.add_argument("--temperature", type=float, default=1.0)
@@ -99,7 +113,7 @@ def main():
         return
 
     pe_data.check_data_root()
-    API = pe_data.import_maple(args.maple_dir).API  # MAPLE's own prompt + RANDOM_API (PMC: PE_M+E.py)
+    API = load_api(args.maple_dir, args.tp)  # MAPLE's own prompt + RANDOM_API (PMC: PE_M+E.py)
     from vllm import SamplingParams  # noqa: E402
     from util import set_seed  # noqa: E402
 

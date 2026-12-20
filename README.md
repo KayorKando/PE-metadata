@@ -9,6 +9,9 @@ Second dataset (OpenReview): set `PE_DATASET=openreview`; setup, differences and
 Downstream task (bioRxiv next-token prediction with bert-small, MAPLE's protocol, with per-text results for the
 tail / head breakdown): [downstream/README.md](downstream/README.md).
 
+Another generator LLM (Qwen2.5-32B-Instruct instead of MAPLE's Qwen2.5-7B, bioRxiv ε 4, own data root, 2 GPUs per
+run): [generator/README.md](generator/README.md).
+
 ## Experiment 1: k-NN blindness vs. linear probe
 
 **Question.** For each metadata attribute, does the vote embedding φ see it?

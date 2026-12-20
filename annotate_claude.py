@@ -28,7 +28,15 @@ Subcommands (all take --out; all but status also --csv; bioRxiv count / sync / s
           lowest tier, 2026-12-10). --max_queue (default 190,000) caps the requests of this <out>'s batches that are
           still processing; rows over the cap stay unsent: run submit again after the running batches ended, or
           use --loop MIN to resubmit every MIN minutes until every row is sent (the process only sleeps meanwhile).
+          Batches are cut at --max_batch_mb (default 50 MB: a slow uplink sends each in under a minute). A batch
+          create that fails on the connection may still have created the batch, so it is not retried blindly:
+          before each retry the account's recent batches are checked, and one of the same size created since the
+          call is adopted instead of sending the rows again.
   status  state of the submitted batches (reads only <out>.batches.json; --csv not needed)
+  orphans batches of the API account from the last --days days that <out>.batches.json does not hold (e.g. a
+          create whose response was lost before this check existed; other outputs such as the pilot show too)
+  adopt   --batch ID: add such a batch, once it has ended, to <out>.batches.json (rows from its results'
+          custom_ids), so that fetch reads its results instead of paying for the rows again
   fetch   results of ended batches -> cache -> <out>; rerun `submit --retry_errors` for failed or expired rows
 The API key is read from ANTHROPIC_API_KEY (not a flag, so it stays out of the shell history).
 
@@ -43,7 +51,7 @@ import random
 import sys
 import time
 from concurrent.futures import ThreadPoolExecutor, as_completed
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 import pandas as pd
@@ -55,6 +63,8 @@ from blindness.schema import DATASET  # noqa: E402
 SENTINEL = "<<<PE_METADATA_TEXT_SLOT>>>"
 MAX_BATCH_REQUESTS = 100_000           # API limit per batch
 MAX_BATCH_BYTES = 200 * 2 ** 20        # API limit 256 MB; margin for the JSON envelope
+# errors after which a batches.create may still have gone through (the batch exists, the response was lost)
+TRANSIENT = {"APIConnectionError", "APITimeoutError", "InternalServerError", "OverloadedError", "RateLimitError"}
 FATAL = {"AuthenticationError", "PermissionDeniedError", "BadRequestError", "NotFoundError"}
 
 
@@ -341,17 +351,63 @@ def pending_rows(st):
     return {i for b in st["batches"] if not b.get("fetched") for i in b["rows"]}
 
 
-def chunks(requests):
+def chunks(requests, max_bytes=None):
+    max_bytes = min(max_bytes or MAX_BATCH_BYTES, MAX_BATCH_BYTES)
     cur, size = [], 0
     for r in requests:
         s = len(json.dumps(r))
-        if cur and (len(cur) >= MAX_BATCH_REQUESTS or size + s > MAX_BATCH_BYTES):
+        if cur and (len(cur) >= MAX_BATCH_REQUESTS or size + s > max_bytes):
             yield cur
             cur, size = [], 0
         cur.append(r)
         size += s
     if cur:
         yield cur
+
+
+def batch_total(c):
+    return c.processing + c.succeeded + c.errored + c.canceled + c.expired
+
+
+def recent_batches(client, since):
+    """Batches of the API account created at or after `since`, newest first (the list endpoint's order)."""
+    out = []
+    for b in client.messages.batches.list(limit=100):
+        if b.created_at < since:
+            break
+        out.append(b)
+    return out
+
+
+def find_orphan(client, n, since, known):
+    """A batch of n requests created at or after `since` that is not in `known`: a create whose response was lost."""
+    for b in recent_batches(client, since):
+        if b.id not in known and batch_total(b.request_counts) == n:
+            return b.id
+    return None
+
+
+def create_batch(client, part, known, tries, wait=30):
+    """batches.create without the SDK's blind retries: a dropped connection can still have created the batch, so
+    before every retry look for it (same size, created since the first attempt, not in `known`) and adopt it."""
+    creator = client.with_options(max_retries=0) if hasattr(client, "with_options") else client
+    since = datetime.now(timezone.utc) - timedelta(minutes=2)          # margin for clock skew
+    for attempt in range(1, tries + 1):
+        try:
+            return creator.messages.batches.create(requests=part).id
+        except Exception as e:
+            if type(e).__name__ not in TRANSIENT:
+                raise
+            print(f"batch create failed ({type(e).__name__}: {str(e)[:120]}); checking whether it was created anyway",
+                  flush=True)
+            time.sleep(wait)
+            bid = find_orphan(client, len(part), since, known)
+            if bid:
+                print(f"  {bid} has {len(part)} requests and was created after the call: adopting it", flush=True)
+                return bid
+            if attempt == tries:
+                raise
+            print(f"  not created; retry {attempt}/{tries - 1}", flush=True)
 
 
 def processing_requests(st, client):
@@ -417,13 +473,13 @@ def submit_wave(args, client, df, out, cache, state, done, prompt_fn, prefix, fi
                   f"(--max_queue {args.max_queue:,})", flush=True)
     reqs = ({"custom_id": f"r{i}", "params": build_params(prompt_fn(text=str(df["text"].iloc[i])), args, prefix)}
             for i in send)
-    for part in chunks(reqs):
-        b = client.messages.batches.create(requests=part)
+    for part in chunks(reqs, int(args.max_batch_mb * 2 ** 20)):
+        bid = create_batch(client, part, {b["id"] for b in st["batches"]}, args.retries + 1)
         rows = [int(r["custom_id"][1:]) for r in part]
-        st["batches"].append({"id": b.id, "rows": rows, "n": len(rows), "fetched": False, "settings": settings(args),
+        st["batches"].append({"id": bid, "rows": rows, "n": len(rows), "fetched": False, "settings": settings(args),
                               "submitted": datetime.now(timezone.utc).isoformat(timespec="seconds")})
         write_state(state, st)                  # saved after every batch: an interruption loses no batch id
-        print(f"submitted {b.id}: {len(rows)} requests", flush=True)
+        print(f"submitted {bid}: {len(rows)} requests", flush=True)
     if send:
         print(f"batch ids in {state}. Next: status, then fetch when ended (most end within 1 h, at most 24 h)")
     return len(todo) - len(send)
@@ -449,6 +505,37 @@ def cmd_status(args, client):
     if tot["batches"] > 1:
         print(f"unfetched: {tot['batches']} batches, {tot['ended']} ended; requests processing {tot['processing']:,}, "
               f"succeeded {tot['succeeded']:,}, errored {tot['errored']:,}, expired {tot['expired']:,}")
+
+
+def cmd_orphans(args, client):
+    st = read_state(paths(args.out)[2])
+    known = {b["id"] for b in st["batches"]}
+    n = 0
+    for b in recent_batches(client, datetime.now(timezone.utc) - timedelta(days=args.days)):
+        if b.id in known:
+            continue
+        n += 1
+        print(f"{b.id}  {b.processing_status}  {batch_total(b.request_counts)} requests  "
+              f"created {b.created_at:%Y-%m-%d %H:%M} UTC")
+    print(f"{n} batch(es) of the last {args.days:g} day(s) not in {paths(args.out)[2]}" + (
+        ". Other outputs (e.g. the pilot) show here too. A lost create of this output was made at the time submit "
+        "failed; once it has ended, `adopt --batch <id>` adds it (fetch then reads it)" if n else ""))
+
+
+def cmd_adopt(args, client):
+    state = paths(args.out)[2]
+    st = read_state(state)
+    if any(b["id"] == args.batch for b in st["batches"]):
+        sys.exit(f"{args.batch} is already in {state}")
+    r = client.messages.batches.retrieve(args.batch)
+    if r.processing_status != "ended":
+        sys.exit(f"{args.batch} is {r.processing_status}: adopt it once it has ended (its rows are known only from its "
+                 f"results). Do not run submit before that, or its rows are sent and paid again")
+    rows = sorted(int(item.custom_id[1:]) for item in client.messages.batches.results(args.batch))
+    st["batches"].append({"id": args.batch, "rows": rows, "n": len(rows), "fetched": False, "settings": settings(args),
+                          "submitted": r.created_at.isoformat(timespec="seconds"), "adopted": True})
+    write_state(state, st)
+    print(f"adopted {args.batch}: {len(rows)} rows (r{rows[0]} .. r{rows[-1]}). Next: fetch")
 
 
 def cmd_fetch(args, client):
@@ -489,9 +576,9 @@ def cmd_fetch(args, client):
 def main(argv=None, client=None):
     p = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     sub = p.add_subparsers(dest="cmd", required=True)
-    for name in ("count", "sync", "submit", "status", "fetch"):
+    for name in ("count", "sync", "submit", "status", "fetch", "orphans", "adopt"):
         s = sub.add_parser(name)
-        s.add_argument("--csv", required=name != "status")
+        s.add_argument("--csv", required=name not in ("status", "orphans", "adopt"))
         s.add_argument("--out", required=True, help="output CSV; cache <out>.jsonl, batch ids <out>.batches.json")
         s.add_argument("--maple_dir", default=None, help="bioRxiv: MAPLE repo (for its annotation prompt)")
         s.add_argument("--limit", type=int, default=0, help="only the first N rows (count: rows to count, default 20)")
@@ -518,11 +605,18 @@ def main(argv=None, client=None):
                            help="cap on this output's requests still processing (API queue limit; 0: no cap)")
             s.add_argument("--loop", type=float, default=0,
                            help="minutes between waves: keep submitting until every row is sent (0: one wave)")
+            s.add_argument("--max_batch_mb", type=float, default=50,
+                           help="size cap per batch in MB (API limit 256; smaller uploads survive a slow uplink)")
+        if name == "orphans":
+            s.add_argument("--days", type=float, default=2, help="look this far back")
+        if name == "adopt":
+            s.add_argument("--batch", required=True, help="batch id, as listed by orphans")
     args = p.parse_args(argv)
     if client is None and not (args.cmd == "submit" and args.dry_run):
         client = new_client()
     try:
-        {"count": cmd_count, "sync": cmd_sync, "submit": cmd_submit, "status": cmd_status, "fetch": cmd_fetch}[
+        {"count": cmd_count, "sync": cmd_sync, "submit": cmd_submit, "status": cmd_status, "fetch": cmd_fetch,
+         "orphans": cmd_orphans, "adopt": cmd_adopt}[
             args.cmd](args, client)
     except Exception as e:
         if type(e).__name__ in FATAL:      # key, model name or a request parameter: every row would fail

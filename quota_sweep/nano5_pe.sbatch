@@ -25,17 +25,20 @@ export PE_DATA=$(nano5_data) HF_HOME=/work/$USER/hf_cache PYTHONUNBUFFERED=1
 export HF_HUB_OFFLINE=1 TRANSFORMERS_OFFLINE=1                  # compute nodes have no internet
 export PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True
 ROOT=$PE_DATA/quota_sweep/eps$EPS
-LOGDIR=/work/$USER/logs; mkdir -p "$LOGDIR"
+LOGDIR=${PE_LOGDIR:-/work/$USER/logs}; mkdir -p "$LOGDIR"
 IFS=';' read -ra runs <<< "${RUNS:?RUNS not set: submit with quota_sweep/nano5_pe_submit.sh}"
-IFS=',' read -ra gpus <<< "${CUDA_VISIBLE_DEVICES:-$(seq -s, 0 $((${#runs[@]} - 1)))}"
-[ "${#gpus[@]}" -ge "${#runs[@]}" ] || { echo "${#runs[@]} runs but only ${#gpus[@]} GPUs"; exit 1; }
+GEN_TP=${GEN_TP:-1}                                             # GPUs per run (vLLM tensor parallel)
+GEN_MODEL=$(gen_model "$PE_DATA")
+GPU_LIST=${CUDA_VISIBLE_DEVICES:-$(seq -s, 0 $((${#runs[@]} * GEN_TP - 1)))}
+IFS=',' read -ra gpus <<< "$GPU_LIST"
+[ "${#gpus[@]}" -ge $(( ${#runs[@]} * GEN_TP )) ] || { echo "${#runs[@]} runs x $GEN_TP GPUs but only ${#gpus[@]} GPUs"; exit 1; }
 threads=$(( ${SLURM_CPUS_PER_TASK:-$((8 * ${#runs[@]}))} / ${#runs[@]} ))
 dataset_flags "$PE_DATA"
 
 echo "===== Job ${SLURM_JOB_ID:-?} ($PE_DATASET, eps $EPS): ${#runs[@]} run(s) on GPUs ${gpus[*]}, start @ $(date) on $(hostname)," \
-     "repo $(git rev-parse --short HEAD 2>/dev/null) ====="
+     "repo $(git rev-parse --short HEAD 2>/dev/null), generator $GEN_MODEL x $GEN_TP GPU(s) per run ====="
 nvidia-smi -L
-module load miniconda3/24.11.1
+module load "${CONDA_MODULE:-miniconda3/24.11.1}"   # Nano4: CONDA_MODULE if its name differs
 eval "$(conda shell.bash hook)"
 conda activate "/work/$USER/envs/$ENV_NAME"
 
@@ -50,11 +53,12 @@ for i in "${!runs[@]}"; do
   [ -z "$VEMB_DIR" ] || vflags=(--vote_emb ft --vote_emb_path "$PE_DATA/vote_embedding/eps$EPS/$VEMB_DIR")
   [ "$RUN_ANN" != classifier ] || aflags=(--classifier_spec "$PE_DATA/reannotate/eps$EPS/best_annotator_nano5.json")
   log=$LOGDIR/pe-${SLURM_JOB_ID:-x}-${RUN_DIR//\//_}.log
-  echo "[$(date '+%T')] start $RUN_DIR on GPU ${gpus[$i]} -> $log"
-  CUDA_VISIBLE_DEVICES=${gpus[$i]} OMP_NUM_THREADS=$threads python quota_sweep/quota_pe.py --maple_dir "$PE_DATA/MAPLE" \
+  dev=$(gpu_slice "$GPU_LIST" "$i" "$GEN_TP")
+  echo "[$(date '+%T')] start $RUN_DIR on GPU $dev -> $log"
+  CUDA_VISIBLE_DEVICES=$dev OMP_NUM_THREADS=$threads python quota_sweep/quota_pe.py --maple_dir "$PE_DATA/MAPLE" \
     --pool_csv "$PE_DATA/round0/eps$EPS/pool.csv" --eps "$EPS" --lam "$lam" --loop_annotator "$RUN_ANN" --seed "$seed" \
     --test_ref "$PE_DATA/quota_sweep/test_ref_qwen.csv" --out "$out" "${vflags[@]}" "${aflags[@]}" "${DATASET_FLAGS[@]}" \
-    $EXTRA > "$log" 2>&1 &
+    --model_id "$GEN_MODEL" --tp "$GEN_TP" $EXTRA > "$log" 2>&1 &
   pids+=($!); names+=("$RUN_DIR")
 done
 fail=0

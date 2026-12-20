@@ -56,3 +56,23 @@ dataset_flags() {
 }
 # job_prefix -> "" for bioRxiv, "or-" for OpenReview (job names, so squeue / log names show the dataset)
 job_prefix() { case ${PE_DATASET:-biorxiv} in biorxiv) ;; openreview) echo "or-" ;; *) echo "${PE_DATASET}-" ;; esac; }
+# ---- generator LLM (the API model of PE: round-0 pool and VARIATION_API) ----
+# A data root holds runs of one generator. $root/GENERATOR names it (a HF repo or a local path); no file = MAPLE's
+# Qwen/Qwen2.5-7B-Instruct (the old roots). GEN_MODEL, if set, must match it. GEN_TP = GPUs per vLLM engine
+# (tensor parallel; 1 for 7B, 2 for a 32B model in bf16 on H100 80GB).
+# gen_model <data root> -> the root's generator; fails if GEN_MODEL is set to another one
+gen_model() {
+  local have=Qwen/Qwen2.5-7B-Instruct
+  [ ! -s "$1/GENERATOR" ] || have=$(head -n 1 "$1/GENERATOR")
+  if [ -n "$GEN_MODEL" ] && [ "$GEN_MODEL" != "$have" ]; then
+    echo "GEN_MODEL=$GEN_MODEL but the data root $1 holds runs of '$have': set NANO5_DATA to that generator's root" \
+         "(generator/nano5_setup.sh)" >&2
+    return 1
+  fi
+  echo "$have"
+}
+# gpu_slice <comma list> <index> <size> -> the index-th group of <size> GPUs of the list, comma-joined
+gpu_slice() {
+  local -a g; IFS=',' read -ra g <<< "$1"
+  local IFS=,; echo "${g[*]:$(( $2 * $3 )):$3}"
+}

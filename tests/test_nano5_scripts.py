@@ -52,7 +52,7 @@ def run_job(env, runs, gpus, log, tmp):
     """Run nano5_pe.sbatch as Slurm would; -> {run dir: (gpu, argv)}."""
     log.write_text("")
     e = {**env, "RUNS": runs, "CUDA_VISIBLE_DEVICES": gpus, "SLURM_JOB_ID": "42", "SLURM_CPUS_PER_TASK": "16",
-         "SLURM_SUBMIT_DIR": str(REPO)}
+         "SLURM_SUBMIT_DIR": str(REPO), "PE_LOGDIR": str(tmp / "logs")}
     t = subprocess.run(["bash", "quota_sweep/nano5_pe.sbatch"], cwd=REPO, env=e, capture_output=True, text=True)
     assert t.returncode == 0, t.stdout + t.stderr
     out = {}
@@ -135,3 +135,104 @@ def test_ftwc_runs_use_the_word_count_embedder(tmp_path):
     for _, py in runs.values():
         assert py[py.index("--vote_emb_path") + 1].endswith("vote_embedding/eps4.0/normsoftmax-wc")
         assert py[py.index("--loop_annotator") + 1] == "inherited"
+
+
+# ---------------- another generator (generator/README.md) ----------------
+GEN32 = "/home/tester/models/Qwen2.5-32B-Instruct"
+
+
+def test_generator_runs_get_tp_gpus_and_the_roots_model(tmp_path):
+    """GEN_TP=2: a job asks 2 GPUs per run, each run gets its own pair, quota_pe.py gets --tp 2 and the root's model."""
+    b, log = stubs(tmp_path)
+    data(tmp_path / "work")
+    (tmp_path / "work" / "GENERATOR").write_text(GEN32 + "\n")
+    e = env_for(tmp_path, b, GROUP_BY="lam", VOTE_EMBS="t5", LAMS="0", SEEDS="0 1 2", GEN_TP="2")
+    out = submit(e)
+    (c,) = sbatch_calls(log)
+    assert "--gres=gpu:6" in c and "--cpus-per-task=24" in c and GEN32 in out
+    runs = run_job({**e, "GEN_MODEL": GEN32}, c.split("RUNS=")[1], "2,3,4,5,6,7", log, tmp_path)
+    assert sorted(g for g, _ in runs.values()) == ["2,3", "4,5", "6,7"]
+    for _, py in runs.values():
+        assert py[py.index("--tp") + 1] == "2" and py[py.index("--model_id") + 1] == GEN32
+
+
+def test_default_generator_is_qwen7b_on_one_gpu(tmp_path):
+    b, log = stubs(tmp_path)
+    data(tmp_path / "work")
+    e = env_for(tmp_path, b, VOTE_EMBS="t5", LAMS="0", SEEDS="0")
+    submit(e)
+    (c,) = sbatch_calls(log)
+    assert "--gres=gpu:1" in c
+    ((g, py),) = run_job(e, c.split("RUNS=")[1], "5", log, tmp_path).values()
+    assert g == "5" and py[py.index("--tp") + 1] == "1"
+    assert py[py.index("--model_id") + 1] == "Qwen/Qwen2.5-7B-Instruct"
+
+
+def test_generator_guards(tmp_path):
+    """A GEN_MODEL other than the root's stops the submit; runs x GEN_TP > 8 GPUs is refused."""
+    b, log = stubs(tmp_path)
+    data(tmp_path / "work")
+    sub = lambda **x: subprocess.run(["bash", "quota_sweep/nano5_pe_submit.sh"], cwd=REPO, capture_output=True,
+                                     text=True, env=env_for(tmp_path, b, VOTE_EMBS="t5", LAMS="0", **x))
+    r = sub(GEN_MODEL=GEN32)                                          # main root = 7B
+    assert r.returncode != 0 and "holds runs of 'Qwen/Qwen2.5-7B-Instruct'" in r.stderr
+    r = sub(GROUP_BY="lam", SEEDS="0 1 2 3 4", GEN_TP="2")
+    assert r.returncode != 0 and "10 GPUs" in r.stdout and not log.exists()
+
+
+def test_prep_shards_get_gpu_pairs(tmp_path):
+    """nano5_prep_eps.sbatch, SHARDS=2 GEN_TP=2: shard i on GPUs 2i, 2i+1 with the root's model; the pool labels
+    (annotate_qwen.py) keep their own default model (Qwen2.5-7B)."""
+    b, log = stubs(tmp_path)
+    w = tmp_path / "work"
+    w.mkdir()
+    (w / "GENERATOR").write_text(GEN32 + "\n")
+    e = env_for(tmp_path, b, EPS="4.0", SHARDS="2", GEN_TP="2", SLURM_JOB_ID="42", SLURM_SUBMIT_DIR=str(REPO))
+    e.pop("CUDA_VISIBLE_DEVICES", None)
+    r = subprocess.run(["bash", "quota_sweep/nano5_prep_eps.sbatch"], cwd=REPO, env=e, capture_output=True, text=True)
+    assert r.returncode == 0, r.stdout + r.stderr
+    py = [l for l in log.read_text().splitlines() if l.startswith("PY ")]
+    gen = [l for l in py if "gen_round0.py" in l and "--merge" not in l]
+    assert sorted(l.split()[1] for l in gen) == ["CUDA=0,1", "CUDA=2,3"]
+    assert all(f"--model_id {GEN32} --tp 2" in l for l in gen)
+    (ann,) = [l for l in py if "annotate_qwen.py" in l]
+    assert "--model" not in ann.split() and GEN32 not in ann
+
+
+def test_generator_setup_script(tmp_path):
+    """generator/nano5_setup.sh with a stub curl (the ICL test's fake hub): weights into DEST, then a data root that
+    links the main root's MAPLE/ and test reference and names the generator; SIZE_ONLY downloads only the index."""
+    from tests.hub_stub import CURL
+    log = tmp_path / "curl.log"
+    b = tmp_path / "bin"
+    b.mkdir()
+    (b / "curl").write_text(CURL)
+    (b / "curl").chmod(0o755)
+    base = tmp_path / "work" / "PE-metadata"
+    (base / "MAPLE" / "biorxiv").mkdir(parents=True)
+    (base / "quota_sweep").mkdir()
+    (base / "quota_sweep" / "test_ref_qwen.csv").write_text("x")
+    dest = tmp_path / "home" / "models" / "Qwen2.5-32B-Instruct"
+    root = tmp_path / "work" / "PE-gen-32b"
+    env = {**os.environ, "PATH": f"{b}:{os.environ['PATH']}", "USER": "tester", "HF_TOKEN": "secret",
+           "CURL_LOG": str(log), "MISSING": "vocab.json merges.txt", "DEST": str(dest), "BASE": str(base),
+           "ROOT": str(root)}
+    run = lambda **x: subprocess.run(["bash", "generator/nano5_setup.sh"], cwd=REPO, env={**env, **x},
+                                     capture_output=True, text=True)
+    r = run(SIZE_ONLY="1")
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert sorted(p.name for p in dest.iterdir()) == ["model.safetensors.index.json"] and not root.exists()
+    r = run()
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert sorted(p.name for p in dest.iterdir()) == ["config.json", "generation_config.json",
+                                                       "model-00001-of-00002.safetensors",
+                                                       "model-00002-of-00002.safetensors",
+                                                       "model.safetensors.index.json", "tokenizer.json",
+                                                       "tokenizer_config.json"]   # missing optional files skipped
+    assert (root / "MAPLE").resolve() == (base / "MAPLE").resolve()
+    assert (root / "quota_sweep" / "test_ref_qwen.csv").resolve() == (base / "quota_sweep" / "test_ref_qwen.csv")
+    assert (root / "GENERATOR").read_text().strip() == str(dest)
+    r = run(DEST=str(tmp_path / "home" / "models" / "big-model"))   # a Qwen repo needs "Qwen" in the folder name
+    assert r.returncode != 0 and "keep 'Qwen'" in r.stdout
+    r = run(DEST=str(tmp_path / "home" / "models" / "Qwen-other"))  # root already names another generator
+    assert r.returncode != 0 and "already holds runs of" in r.stdout

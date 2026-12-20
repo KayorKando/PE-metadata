@@ -243,3 +243,31 @@ the same in every condition; the demo budget, per-demo cap and order (nearest la
 jobs, shards, resuming and the config guard; the summary's position-balanced, pooled and per-text gains, retr
 minus rand, paired differences, groups and position groups;
 the job script and the setup script (stub curl).
+
+# Downstream: OpenReview classification (roberta-base, area / recommendation)
+
+MAPLE's downstream task for OpenReview (paper Fig. 3, bottom; the same protocol as Aug-PE): fine-tune roberta-base on
+a synthetic set to predict the review's area (12 classes) or recommendation (5), select the epoch by validation
+accuracy, report test accuracy on the 2,798 real test reviews. `downstream/cls.py`; its docstring lists every setting
+and where it comes from (MAPLE `openreview/downstream_eval_openreview.sh`, `utility_eval/run_classification.py`).
+Labels of a synthetic text: the ones it was made for (MAPLE runs: the row's area / recommendation; Aug-PE runs: its
+PE.LABEL_ID). No checkpoint is written: the test set is scored after every epoch and the best validation epoch's
+score is kept (what MAPLE's load_best_model_at_end + predict gives). tests/test_cls.py checks the loop against the
+transformers Trainer called with MAPLE's arguments.
+
+```bash
+cd ~/PE-metadata && git pull
+bash downstream/nano5_cls_setup.sh      # once, curl only: roberta-base (~0.5 GB) + tiktoken's cl100k_base file; checks
+# 1. small check first (1 GPU, 2 trainings, ~15 min): MAPLE t5 vote, eps 4, area only, seeds 0-1
+EPS=4.0 SOURCES=maple RUNS_GLOB="maple/lam0 maple/lam0_seed1" TASKS=area \
+  sbatch --job-name=or-cls-check --time=01:00:00 downstream/nano5_cls.sbatch
+cat /work/$USER/PE-openreview/cls/CLS.md   # MAPLE Fig. 3: area ~0.42-0.47, recommendation ~0.44-0.46 at eps 4
+# 2. everything: every eps, every arm, Aug-PE (+ ft), real reviews; last round (resumes; the check is not redone)
+sbatch --gres=gpu:4 --cpus-per-task=32 --mem=192G --time=08:00:00 downstream/nano5_cls.sbatch
+```
+Settings (environment): `EPS` ("4.0 2.0 1.0 inf"), `SOURCES` (maple augpe augpe-ft real; also pool), `RUNS_GLOB`,
+`ROUNDS` (last; "0 last" adds round 0), `TASKS`, `TRAIN_SEEDS` (42 = MAPLE's; Aug-PE used 0 1 2), `SAMPLE_SEEDS`.
+Outputs: `/work/$USER/PE-openreview/cls/<tree>/<run>/round<t>/<task>-ts<seed>/{result.json, per_text.csv}`,
+summary `cls/CLS.md`, `cls/runs.csv`, `cls/paired.csv` (arm − MAPLE t5, Aug-PE + ft − Aug-PE, same PE seed).
+Time: not measured; estimate 4–6 min per training on one H100 (10 epochs of ~2,000 texts at 512 tokens, fp32, plus
+validation + test after every epoch), ~140 trainings for everything = ~12 GPU-hours.
