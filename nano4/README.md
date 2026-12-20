@@ -24,6 +24,9 @@ git clone git@github.com:KayorKando/PE-metadata.git ~/PE-metadata && cd ~/PE-met
 source nano4/env.sh                 # account acd115240, partition normal, conda module, caches on /work
 bash nano4/setup.sh look            # paste the output to Claude
 ```
+`look` on 2026-12-20 (25a-lgn02): no partition `normal`; GPU partitions by job size (`8gpus` = up to one node, 8 × H200,
+112 CPUs, 2-day limit; `dev` = 1 h); conda module `miniconda3/26.1.1`; internet on the login node; acd115240 with QOS
+normal. `nano4/env.sh` defaults to these (`8gpus`, `miniconda3/26.1.1`); the chain's smoke test goes to `dev`.
 If `look` shows another partition or conda module name: `export NANO4_PARTITION=<name> NANO4_CONDA_MODULE=<name>`,
 then `source nano4/env.sh` again (put both lines in ~/.bashrc). If the login node has no internet (HTTP 000 for
 huggingface.co / pypi.org), stop here: the env and the models then have to come from Nano5 / the Mac.

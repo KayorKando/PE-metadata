@@ -33,6 +33,9 @@ look)
   web https://huggingface.co; web https://pypi.org/simple/; web https://github.com
   echo "== tools"; for t in qs wallet hfsquota sbatch git curl; do printf '  %-9s %s\n' "$t" "$(command -v $t || echo missing)"; done
   echo "== quota"; hfsquota 2>/dev/null || df -h "$WORK" "$HOME" 2>/dev/null || true
+  echo "== login-node session rules (Nano5: KillUserProcesses=yes kills tmux / nohup at logout; TMOUT=300)"
+  echo "  KillUserProcesses: $(grep -h -E '^[^#]*KillUserProcesses' /etc/systemd/logind.conf /etc/systemd/logind.conf.d/*.conf 2>/dev/null | tail -n 1 || true)"
+  echo "  TMOUT: ${TMOUT:-unset}"
   echo "== settings in use: SBATCH_ACCOUNT=${SBATCH_ACCOUNT:-unset} SBATCH_PARTITION=${SBATCH_PARTITION:-unset}" \
        "CONDA_MODULE=${CONDA_MODULE:-unset} (source nano4/env.sh)" ;;
 
@@ -40,7 +43,9 @@ env)
   module load "${CONDA_MODULE:-miniconda3/24.11.1}"
   eval "$(conda shell.bash hook)"
   export PIP_CACHE_DIR=$WORK/.cache/pip CONDA_PKGS_DIRS=$WORK/.conda/pkgs
-  [ -x "$ENV_PATH/bin/python" ] || conda create -p "$ENV_PATH" python=3.11 -y
+  # conda-forge only: newer conda (Nano4 has miniconda3/26.1.1) stops a non-interactive create on the defaults
+  # channels until their Terms of Service are accepted; Python itself is all this env takes from conda
+  [ -x "$ENV_PATH/bin/python" ] || conda create -y -p "$ENV_PATH" --override-channels -c conda-forge python=3.11
   conda activate "$ENV_PATH"
   # the same pins as quota_sweep/nano5_pe_setup.sh (tests/test_nano4.py checks that they stay the same)
   pip install vllm==0.10.1.1 transformers==4.55.4 "numpy<2.3" sentence-transformers scikit-learn pandas scipy \

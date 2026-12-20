@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Nano4 LOGIN node, repo root, after nano4/README.md steps 1-3 (code, data from Nano5, env, models): the 32B jobs in
 # one go, chained ("A -> B" = B waits for A; ok = only if A succeeded, any = A ended):
-#   nano4-smoke -ok-> prep-gen32b (4 x H200) -ok-> PE t5 x 5 seeds, PE ft x 5 seeds (2 jobs) -any-> gen32b-claude-export
+#   nano4-smoke (partition dev) -ok-> prep-gen32b (4 x H200) -ok-> PE t5 x 5 seeds, PE ft x 5 seeds (2 jobs) -any-> gen32b-claude-export
 #   DRY=1 bash chain/nano4.sh     # print the plan, submit nothing
 #   bash chain/nano4.sh           # submit
 # If the smoke test fails, everything behind it waits (DependencyNeverSatisfied): read its log, fix, scancel the
@@ -18,7 +18,7 @@ source chain/lib.sh
 guard '^(nano4-smoke|prep-gen32b|pe-(t5|ft)-lam0|gen32b-claude-export)$'
 dead '^(nano4-smoke|prep-gen32b|pe-.*|gen32b-claude-export)$'
 echo "== 32B generator, bioRxiv eps 4 (root $ROOT, partition $SBATCH_PARTITION)"
-sub nano4-smoke afterok "" -- nano4/smoke.sbatch
+sub nano4-smoke afterok "" -- --partition="${SMOKE_PARTITION:-dev}" nano4/smoke.sbatch    # dev: 1 h limit, starts sooner
 S=$JOB
 sub prep-gen32b afterok "$S" "NANO5_DATA=$ROOT" GEN_TP=1 EPS=4.0 SHARDS=4 -- --gres=gpu:4 --cpus-per-task=32 \
   --mem=256G --time=04:00:00 quota_sweep/nano5_prep_eps.sbatch

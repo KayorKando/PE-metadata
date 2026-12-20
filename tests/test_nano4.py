@@ -116,6 +116,9 @@ def test_env_sh_and_smoke_header(tmp_path):
                           "$CONDA_MODULE $HF_HOME"], cwd=REPO, capture_output=True, text=True,
                          env={**os.environ, "USER": "t", "NANO4_PARTITION": "dev", "NANO4_CONDA_MODULE": "conda/x"})
     assert out.stdout.split() == ["acd115240", "dev", "dev", "conda/x", "/work/t/hf_cache"]
+    out = subprocess.run(["bash", "-c", "source nano4/env.sh && echo $SBATCH_PARTITION $CONDA_MODULE"], cwd=REPO,
+                         capture_output=True, text=True, env={**os.environ, "USER": "t"})
+    assert out.stdout.split() == ["8gpus", "miniconda3/26.1.1"]                  # what look showed on 2026-12-20
     head = (REPO / "nano4/smoke.sbatch").read_text()
     assert "#SBATCH --gres=gpu:1" in head and "gpu_memory_utilization=0.8" in head and "SMOKE OK" in head
     assert subprocess.run(["bash", "-n", "nano4/smoke.sbatch"], cwd=REPO).returncode == 0

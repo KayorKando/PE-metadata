@@ -191,6 +191,7 @@ def test_nano4_chain(tmp_path):
     assert list(j) == ["nano4-smoke", "prep-gen32b", "pe-t5-lam0", "pe-ft-lam0"]          # no Claude labels copied
     assert "Claude export left out" in r.stdout
     s, p = str(j["nano4-smoke"]["id"]), str(j["prep-gen32b"]["id"])
+    assert "--partition=dev" in j["nano4-smoke"]["args"] and not any(a.startswith("--partition") for a in j["prep-gen32b"]["args"])
     assert dep(j["prep-gen32b"]) == ("afterok", {s}) and j["prep-gen32b"]["env"]["NANO5_DATA"] == str(root)
     assert j["prep-gen32b"]["env"]["GEN_TP"] == "1" and "--gres=gpu:4" in j["prep-gen32b"]["args"]
     for n in ["pe-t5-lam0", "pe-ft-lam0"]:
