@@ -59,7 +59,7 @@ def test_env_step_pins_to_the_nano5_env(tmp_path):
     (work / "nano5_maple_distinfo.txt").write_text("\n".join([
         "sentence_transformers-5.0.0.dist-info", "PyYAML-6.0.3.dist-info", "torch-2.7.1.dist-info",
         "nvidia_cublas_cu12-12.8.3.14.dist-info", "triton-3.3.1.dist-info", "vllm-0.10.1.1.dist-info",
-        "private_evolution-0.0.1.dist-info", "fld-0.1.dist-info", "mauve_text-0.4.dist-info", "pip-25.1.dist-info",
+        "private_evolution-0.0.1.dist-info", "fld-0.1.dist-info", "clip-1.0.dist-info", "mauve_text-0.4.dist-info", "pip-25.1.dist-info",
         "tiktoken-0.9.0.dist-info", "scikit_learn-1.7.1.dist-info"]) + "\n")
     env = {**os.environ, "PATH": f"{stubs(tmp_path, log)}:{os.environ['PATH']}", "WORK": str(work), "USER": "t",
            "CONDA_MODULE": "miniconda3/nano4"}

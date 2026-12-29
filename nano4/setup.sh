@@ -52,13 +52,15 @@ env)
     matplotlib joblib faiss-cpu mauve-text "huggingface_hub>=0.34,<1.0" datasets   # hub < 1.0 for transformers 4.55.4
   pip install --no-deps "private-evolution @ git+https://github.com/microsoft/DPSDA.git@c109ea5e90cddfd309903e8c877bdea1565fe366"
   pip install --no-deps antlr4-python3-runtime==4.9.3 clean-fid==0.1.35 generalimport==0.5.2 omegaconf==2.3.1 \
-    PyYAML==6.0.3 tenacity==9.2.1 "fld @ git+https://github.com/marcojira/fld.git@e5a9d577383a938dc27342a7b03e8b6a808b43a0"
+    PyYAML==6.0.3 tenacity==9.2.1 "fld @ git+https://github.com/marcojira/fld.git@e5a9d577383a938dc27342a7b03e8b6a808b43a0" \
+    "clip @ git+https://github.com/openai/CLIP.git@d05afc436d78f1c48dc0dbf8e5980a9d471f35f6"
   # then every package at the Nano5 env's version (its site-packages listing, no Python needed on either side);
-  # torch / CUDA / triton stay as vLLM installed them, git-installed packages stay as above
+  # torch / CUDA / triton stay as vLLM installed them, git-installed packages stay as above (clip 1.0 is
+  # OpenAI's CLIP from GitHub; the "clip" on PyPI is an unrelated package with no 1.0)
   list=$WORK/nano5_maple_distinfo.txt
   if [ -s "$list" ]; then
     sed -n 's/^\([^-]*\)-\(.*\)\.dist-info$/\1==\2/p' "$list" | tr '[:upper:]' '[:lower:]' | sed 's/_/-/g' | \
-      grep -v -E '^(torch|torchvision|torchaudio|triton|vllm|pip|setuptools|wheel|private-evolution|fld|nvidia-[^=]*|cuda-[^=]*)==' \
+      grep -v -E '^(torch|torchvision|torchaudio|triton|vllm|pip|setuptools|wheel|private-evolution|fld|clip|nvidia-[^=]*|cuda-[^=]*)==' \
       > "$WORK/nano5_pins.txt" || true
     echo "pinning $(wc -l < "$WORK/nano5_pins.txt" | tr -d ' ') packages to the Nano5 env's versions"
     if ! pip install --no-deps -r "$WORK/nano5_pins.txt"; then

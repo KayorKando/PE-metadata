@@ -71,6 +71,17 @@ def test_aim_job_skips_done_levels(tmp_path):
     assert len(calls) == 1 and calls[0].endswith("--eps 2.0 1.0")
 
 
+def test_aim_env_pandas_below_3(tmp_path):
+    """mbi 1.0.0's synthetic_data breaks under pandas 3 (job 536903, 2026-12-20): the setup pins it, the job checks it."""
+    assert '"pandas<3"' in (REPO / "pmc/nano5_setup.sh").read_text()
+    env, log, w = stubs(tmp_path)
+    (w / "MAPLE/pmc/pmc_train_metadata.csv").write_text("x")
+    py = tmp_path / "bin" / "python"                     # a python whose pandas is 3.x: the version check fails
+    py.write_text(STUB + 'case "$*" in *pandas.__version__*) exit 1 ;; esac\n' + f'echo "PY $*" >> {log}\n')
+    j = subprocess.run(["bash", "pmc/nano5_aim.sbatch"], cwd=REPO, env=env, capture_output=True, text=True)
+    assert j.returncode != 0 and "pandas<3" in j.stdout and not lines(log, "pmc/run_aim.py")
+
+
 def test_prep_job_pmc_sharded(tmp_path):
     env, log, w = stubs(tmp_path)
     for f in ["round0/eps4.0/pool.csv", "quota_sweep/test_ref_qwen.csv", "blind.json"]:

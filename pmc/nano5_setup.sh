@@ -50,8 +50,10 @@ if [ ! -x "$AIM_ENV/bin/python" ]; then
   conda create -y -p "$AIM_ENV" python=3.12
 fi
 # third-party imports of MAPLE's aim/ code: absl, attr, jax, mbi, more_itertools, numpy, pandas, scipy (mbi 1.0.0 brings
-# jax, scipy, numpy, pandas, networkx; more_itertools it does not: job 530771 of 2026-12-15 failed on it)
-"$AIM_ENV/bin/pip" install -q "mbi==1.0.0" absl-py attrs pandas more-itertools
+# jax, scipy, numpy, pandas, networkx; more_itertools it does not: job 530771 of 2026-12-15 failed on it).
+# pandas < 3: pandas 3 drops the grouping columns in groupby().apply(), which mbi 1.0.0's synthetic_data relies on
+# (job 536903 of 2026-12-20 fitted AIM, then failed with KeyError: 'word_count')
+"$AIM_ENV/bin/pip" install -q "mbi==1.0.0" absl-py attrs "pandas<3" more-itertools
 echo "AIM env: $AIM_ENV"
 
 # 3. checks (no download: the bioRxiv / OpenReview setups put the models in hf_cache)
