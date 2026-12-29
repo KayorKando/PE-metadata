@@ -24,7 +24,8 @@ export PE_DATASET=${PE_DATASET:-biorxiv}
 export PE_DATA=$(nano5_data) HF_HOME=/work/$USER/hf_cache PYTHONUNBUFFERED=1
 export HF_HUB_OFFLINE=1 TRANSFORMERS_OFFLINE=1                  # compute nodes have no internet
 export PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True
-ROOT=$PE_DATA/quota_sweep/eps$EPS
+ROOT=$(sweep_root "$PE_DATA" "$EPS")                            # MAPLE_T=1: quota_sweep-mapleT/, MAPLE's T and noise
+tflags=(); [ "${MAPLE_T:-0}" = 0 ] || tflags=(--maple_T)
 LOGDIR=${PE_LOGDIR:-/work/$USER/logs}; mkdir -p "$LOGDIR"
 IFS=';' read -ra runs <<< "${RUNS:?RUNS not set: submit with quota_sweep/nano5_pe_submit.sh}"
 GEN_TP=${GEN_TP:-1}                                             # GPUs per run (vLLM tensor parallel)
@@ -58,7 +59,7 @@ for i in "${!runs[@]}"; do
   CUDA_VISIBLE_DEVICES=$dev OMP_NUM_THREADS=$threads python quota_sweep/quota_pe.py --maple_dir "$PE_DATA/MAPLE" \
     --pool_csv "$PE_DATA/round0/eps$EPS/pool.csv" --eps "$EPS" --lam "$lam" --loop_annotator "$RUN_ANN" --seed "$seed" \
     --test_ref "$PE_DATA/quota_sweep/test_ref_qwen.csv" --out "$out" "${vflags[@]}" "${aflags[@]}" "${DATASET_FLAGS[@]}" \
-    --model_id "$GEN_MODEL" --tp "$GEN_TP" $EXTRA > "$log" 2>&1 &
+    --model_id "$GEN_MODEL" --tp "$GEN_TP" "${tflags[@]}" $EXTRA > "$log" 2>&1 &
   pids+=($!); names+=("$RUN_DIR")
 done
 fail=0

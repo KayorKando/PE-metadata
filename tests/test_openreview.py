@@ -145,6 +145,55 @@ def test_pe_submit_and_job_openreview(tmp_path):
             assert "--classifier_spec" not in p
 
 
+def test_maple_T_settings_and_scripts(tmp_path):
+    """MAPLE_T=1 (2026-12-29): MAPLE's own T = 2 and noise at eps 4 / 2, same rho_PE as ours, runs in
+    quota_sweep-mapleT/, jobs named or-pe<eps>-mapleT-..., quota_pe.py gets --maple_T."""
+    import privacy
+    cfg = pe_data._CFG["openreview"]
+    for e, votes_ours in [("4.0", 5), ("2.0", 5)]:
+        T, s = cfg["maple_eps"][e]
+        assert T == 2 and s == pytest.approx(privacy.pe_noise(float(e), 8396, 3), rel=1e-6)
+        T2, s2 = cfg["eps"][e]
+        assert (T2 + 1) / s2 ** 2 == pytest.approx((T + 1) / s ** 2)                 # same rho_PE
+    assert cfg["maple_eps"]["1.0"] == cfg["eps"]["1.0"] and cfg["maple_eps"]["inf"] == cfg["eps"]["inf"]
+    assert "maple_eps" not in pe_data._CFG["biorxiv"]                               # bioRxiv / PMC: ours are MAPLE's
+    env, log, w = stubs(tmp_path)
+    (w / "vote_embedding/eps4.0/normsoftmax").mkdir(parents=True)
+    (w / "vote_embedding/eps4.0/normsoftmax/heads.pt").write_text("x")
+    r = subprocess.run(["bash", "quota_sweep/nano5_pe_submit.sh"], cwd=REPO, capture_output=True, text=True,
+                       env={**env, "MAPLE_T": "1", "GROUP_BY": "lam", "VOTE_EMBS": "t5 ft", "SEEDS": "0 1"})
+    assert r.returncode == 0, r.stdout + r.stderr
+    calls = lines(log, "SBATCH")
+    assert len(calls) == 2 and "--job-name=or-pe4.0-mapleT-t5-lam0 " in calls[0] and "quota_sweep-mapleT/eps4.0" in r.stdout
+    (w / "quota_sweep-mapleT/eps4.0/maple/lam0").mkdir(parents=True)
+    (w / "quota_sweep-mapleT/eps4.0/maple/lam0/DONE").write_text("")
+    log.write_text("")
+    r = subprocess.run(["bash", "quota_sweep/nano5_pe_submit.sh"], cwd=REPO, capture_output=True, text=True,
+                       env={**env, "MAPLE_T": "1", "VOTE_EMBS": "t5"})
+    assert r.returncode == 0 and "nothing to submit" in r.stdout                   # DONE looked up in the mapleT tree
+    r = subprocess.run(["bash", "quota_sweep/nano5_pe_submit.sh"], cwd=REPO, capture_output=True, text=True,
+                       env={**env, "VOTE_EMBS": "t5"})
+    assert r.returncode == 0 and "nothing to submit" not in r.stdout               # ours: its own tree
+    r = subprocess.run(["bash", "quota_sweep/nano5_pe_submit.sh"], cwd=REPO, capture_output=True, text=True,
+                       env={**env, "MAPLE_T": "2", "VOTE_EMBS": "t5"})
+    assert r.returncode != 0 and "MAPLE_T must be 1" in r.stderr
+    log.write_text("")
+    e = {**env, "MAPLE_T": "1", "RUNS": "t5 1 0;ft 0 0", "CUDA_VISIBLE_DEVICES": "0,1", "SLURM_JOB_ID": "42",
+         "SLURM_CPUS_PER_TASK": "16", "SLURM_SUBMIT_DIR": str(REPO), "PE_LOGDIR": str(tmp_path / "logs")}
+    j = subprocess.run(["bash", "quota_sweep/nano5_pe.sbatch"], cwd=REPO, env=e, capture_output=True, text=True)
+    assert j.returncode == 0, j.stdout + j.stderr
+    py = [l.split() for l in lines(log, "quota_pe.py")]
+    assert len(py) == 2 and all("--maple_T" in p for p in py)
+    outs = sorted(p[p.index("--out") + 1] for p in py)
+    assert outs == [f"{w}/quota_sweep-mapleT/eps4.0/maple-ft/lam0", f"{w}/quota_sweep-mapleT/eps4.0/maple/lam0_seed1"]
+    log.write_text("")
+    j = subprocess.run(["bash", "quota_sweep/nano5_pe.sbatch"], cwd=REPO, env={**e, "MAPLE_T": ""}, capture_output=True,
+                       text=True)
+    py = [l.split() for l in lines(log, "quota_pe.py")]
+    assert j.returncode == 0 and len(py) == 2 and not any("--maple_T" in p for p in py)
+    assert all("/quota_sweep/eps4.0/" in p[p.index("--out") + 1] for p in py)
+
+
 def test_pe_submit_openreview_needs_blind_unless_after(tmp_path):
     env, log, w = stubs(tmp_path)
     (w / "blind.json").unlink()

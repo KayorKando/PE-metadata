@@ -19,6 +19,7 @@
 # Settings (environment):
 #   EPS ("4.0 2.0 1.0 inf")     privacy levels; a tree that does not exist at an eps is skipped
 #   SOURCES ("maple augpe augpe-ft real")  maple = quota_sweep/eps<e> (every arm: maple, maple-ft, maple-ftt5, qwen ...),
+#                               mapleT = quota_sweep-mapleT/eps<e> (MAPLE's own T and noise: the baseline of MAPLE's paper),
 #                               augpe = augpe/eps<e>, augpe-ft = augpe-ft/eps<e>, real = 2,000 random private reviews
 #                               (upper bound, not private), pool = 2,000 random texts of the round-0 pool
 #   RUNS_GLOB ("*")  ROUNDS (last)  TASKS ("area recommendation")  TRAIN_SEEDS (42 = MAPLE's)  SAMPLE_SEEDS ("0 1 2 3 4")
@@ -55,16 +56,16 @@ LOGDIR=${CLS_LOGDIR:-/work/$USER/logs}; mkdir -p "$LOGDIR" "$OUT"
 roots=(); csvs=()
 for s in $SOURCES; do
   case $s in
-    maple|augpe|augpe-ft)
+    maple|mapleT|augpe|augpe-ft)
       for e in $EPS; do
-        d=$PE_DATA/quota_sweep/eps$e; [ "$s" = maple ] || d=$PE_DATA/$s/eps$e
+        case $s in maple) d=$PE_DATA/quota_sweep/eps$e ;; mapleT) d=$PE_DATA/quota_sweep-mapleT/eps$e ;; *) d=$PE_DATA/$s/eps$e ;; esac
         if [ -d "$d" ]; then roots+=("$d"); else echo "no $s runs at eps $e: skipped"; fi
       done ;;
     real) csvs+=("real=$PE_DATA/$(private_csv)") ;;
     pool) for e in $EPS; do
             if [ -s "$PE_DATA/round0/eps$e/pool.csv" ]; then csvs+=("pool_eps$e=$PE_DATA/round0/eps$e/pool.csv"); fi
           done ;;
-    *) echo "unknown source '$s' (maple, augpe, augpe-ft, real, pool)"; exit 1 ;;
+    *) echo "unknown source '$s' (maple, mapleT, augpe, augpe-ft, real, pool)"; exit 1 ;;
   esac
 done
 set -f                                          # no filename expansion: RUNS_GLOB holds patterns for cls.py

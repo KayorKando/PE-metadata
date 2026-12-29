@@ -17,6 +17,15 @@ run_dir() {
   [ "$vemb" = t5 ] || dir="${dir}-${vemb}"
   RUN_DIR="$dir/$name"
 }
+# sweep_root <data root> <eps> -> the tree of the PE runs: quota_sweep/eps<eps>; with MAPLE_T=1 (MAPLE's own T and
+# noise, pe_data.MAPLE_EPS_SETTINGS) quota_sweep-mapleT/eps<eps>, so they never mix with the runs at our T
+sweep_root() {
+  case ${MAPLE_T:-} in
+    ""|0) echo "$1/quota_sweep/eps$2" ;;
+    1) echo "$1/quota_sweep-mapleT/eps$2" ;;
+    *) echo "MAPLE_T must be 1 or empty (got $MAPLE_T)" >&2; return 1 ;;
+  esac
+}
 # vemb_dir <vote_emb>  -> sets VEMB_DIR, the trained embedder's dir name under vote_embedding/eps<eps>/ (empty for t5)
 vemb_dir() {
   case $1 in

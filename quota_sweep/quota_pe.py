@@ -46,7 +46,7 @@ REPO = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPO))
 import pe_data  # noqa: E402
 from blindness.schema import DATASET, clean_labels  # noqa: E402
-from pe_data import CLASS_CONDITIONAL, EPS_SETTINGS, LABEL_ATTRS, LABEL_ID, METADATA  # noqa: E402
+from pe_data import CLASS_CONDITIONAL, EPS_SETTINGS, LABEL_ATTRS, LABEL_ID, MAPLE_EPS_SETTINGS, METADATA  # noqa: E402
 from quota_sweep.annotators import ATTRS, CONTENT, make_annotator  # noqa: E402
 from quota_sweep.quota import (assign_cells, build_cell_space, build_marginals, cell_keys,  # noqa: E402
                                marginal_jsd, select, select_raked)
@@ -144,6 +144,9 @@ def main():
     p.add_argument("--test_ref", required=True, help="test set with eval-annotator labels (created if missing)")
     p.add_argument("--K", type=int, default=pe_data.NUM_SYN, help="survivors per round (MAPLE PE_num_syn; PMC 5000)")
     p.add_argument("--L", type=int, default=6, help="variations per survivor (MAPLE PE_L_random)")
+    p.add_argument("--maple_T", action="store_true",
+                   help="MAPLE's own (T, noise) for this eps (pe_data.MAPLE_EPS_SETTINGS; OpenReview eps 4 / 2: T = 2) "
+                        "instead of ours; for runs that must match MAPLE's reported baseline")
     p.add_argument("--T", type=int, default=None, help="override MAPLE's number of PE rounds for this eps")
     p.add_argument("--noise", type=float, default=None, help="override MAPLE's noise multiplier for this eps")
     p.add_argument("--model_id", default="Qwen/Qwen2.5-7B-Instruct")
@@ -165,7 +168,7 @@ def main():
         p.error("class-conditional datasets support --cell_mode raking only")
     pe_data.check_data_root()
 
-    T, sigma = EPS_SETTINGS[args.eps]
+    T, sigma = (MAPLE_EPS_SETTINGS if args.maple_T else EPS_SETTINGS)[args.eps]
     T = args.T if args.T is not None else T
     sigma = args.noise if args.noise is not None else sigma
     out = Path(args.out)

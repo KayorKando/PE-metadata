@@ -15,7 +15,7 @@ n = int(open(n_file).read() or 0) + 1 if os.path.exists(n_file) else 1
 open(n_file, "w").write(str(n))
 opt = lambda k: next((x.split("=", 1)[1] for x in a if x.startswith(k + "=")), None)
 keys = ["EPS", "PE_DATASET", "NANO5_DATA", "VOTE_EMB", "MAUVE_ROOT", "RUNS_GLOB", "VARIANTS", "SOURCES", "TASKS",
-        "GEN_TP", "SHARDS", "EXTRA_LABELS", "ENV_NAME", "CLEAN", "MODEL", "RUNS", "EXTRA", "SEEDS"]
+        "GEN_TP", "SHARDS", "EXTRA_LABELS", "ENV_NAME", "CLEAN", "MODEL", "RUNS", "EXTRA", "SEEDS", "MAPLE_T", "ROUNDS"]
 row = dict(id=1000 + n, name=opt("--job-name"), dep=opt("--dependency"), script=a[-1] if not a[-1].startswith("-") else a[-2],
            args=a, env={k: os.environ[k] for k in keys if k in os.environ})
 with open(os.environ["SB_LOG"], "a") as f:
@@ -114,6 +114,47 @@ def test_nano5_chain_from_nothing(tmp_path):
     manifest = list((tmp_path / "logs").glob("chain-nano5-*.tsv"))
     assert len(manifest) == 1 and len(manifest[0].read_text().splitlines()) == 28
     assert "scancel $(cut -f1" in r.stdout
+
+
+def or_root(work):
+    r = work / "PE-openreview"
+    for f in ["MAPLE/openreview/train_dataset_with_metadata_v4.csv", "quota_sweep/test_ref_qwen.csv", "blind.json"] + \
+             [f"{d}/eps{e}/{n}" for e in ("4.0", "2.0") for d, n in [("round0", "pool.csv"),
+                                                                      ("vote_embedding", "normsoftmax/heads.pt")]]:
+        (r / f).parent.mkdir(parents=True, exist_ok=True)
+        (r / f).write_text("x\n")
+    (r / "DATASET").write_text("openreview\n")
+    return r
+
+
+def test_nano5_chain_openreview_at_maples_T(tmp_path):
+    """PARTS=orT (2026-12-29): PE t5 + ft x 5 seeds at eps 4 / 2 with MAPLE_T=1, then classification and gte MAUVE
+    (afterany); the classification at every round of our eps 4 / 1 t5 runs waits for nothing."""
+    root = or_root(tmp_path / "work")
+    r, jobs = run("chain/nano5.sh", tmp_path, OR_ROOT=str(root), PARTS="orT")
+    assert r.returncode == 0, r.stdout + r.stderr
+    j = by_name(jobs)
+    pe = {e: [x for x in jobs if x["name"].startswith(f"or-pe{e}-mapleT-")] for e in ("4.0", "2.0")}
+    assert len(jobs) == 8 and all(sorted(x["name"] for x in v) == [f"or-pe{e}-mapleT-ft-lam0", f"or-pe{e}-mapleT-t5-lam0"]
+                                  for e, v in pe.items())
+    for e, v in pe.items():
+        assert all(x["env"]["MAPLE_T"] == "1" and x["env"]["PE_DATASET"] == "openreview" and dep(x) == ("", set())
+                   and x["env"]["RUNS"].count(";") == 4 and x["env"]["NANO5_DATA"] == str(root) for x in v)
+        m = j[f"or-mauve-mapleT-eps{e}"]
+        assert dep(m) == ("afterany", {str(x["id"]) for x in v})
+        assert m["env"]["MAUVE_ROOT"] == f"{root}/quota_sweep-mapleT/eps{e}" and "MAPLE_T" not in m["env"]
+    c = j["or-cls-mapleT"]
+    assert dep(c) == ("afterany", {str(x["id"]) for v in pe.values() for x in v})
+    assert c["env"]["SOURCES"] == "mapleT" and c["env"]["EPS"] == "4.0 2.0" and "MAPLE_T" not in c["env"]
+    cr = j["or-cls-rounds"]
+    assert dep(cr) == ("", set()) and cr["env"]["ROUNDS"] == "all" and cr["env"]["RUNS_GLOB"] == "maple/lam0*"
+    assert cr["env"]["SOURCES"] == "maple" and cr["env"]["EPS"] == "4.0 1.0"
+    # queued already: refused; not the OpenReview root: refused before any sbatch
+    r, jobs = run("chain/nano5.sh", tmp_path, squeue="7 or-pe4.0-mapleT-t5-lam0 None\n", OR_ROOT=str(root), PARTS="orT")
+    assert r.returncode == 1 and jobs == []
+    (root / "DATASET").write_text("pmc\n")
+    r, jobs = run("chain/nano5.sh", tmp_path, OR_ROOT=str(root), PARTS="orT")
+    assert r.returncode == 1 and "not the OpenReview root" in r.stdout and jobs == []
 
 
 def test_nano5_chain_skips_what_exists(tmp_path):

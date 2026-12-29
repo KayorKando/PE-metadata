@@ -8,6 +8,8 @@ works on one dataset; the Nano5 scripts export PE_DATASET and point PE_DATA at t
     LABEL_ATTRS         attributes fixed by a class-conditional vote (OpenReview: area x recommendation =
                         PE.LABEL_ID, as MAPLE's openreview/MAPLE/MAPLE.py and PE.py); empty for bioRxiv
     EPS_SETTINGS        eps -> (T, noise multiplier) of the MAPLE runs (T + 1 votes: rounds 0..T)
+    MAPLE_EPS_SETTINGS  eps -> MAPLE's own (T, noise multiplier), as in its scripts; differs from EPS_SETTINGS only on
+                        OpenReview at eps 4 / 2 (MAPLE: T = 2; ours: T = 4, same rho_PE). quota_pe.py --maple_T
     AUGPE_EPS_SETTINGS  the same for the Aug-PE baseline (all of eps to the vote)
     load_private / load_test / load_val / load_aim   MAPLE's CSVs, cleaned the same way for every script
 
@@ -22,7 +24,8 @@ OpenReview specifics (MAPLE repo, openreview/):
     in the style of MAPLE's bioRxiv prompt, over the schema in blindness/schema.py.
   - eps 4 and 2: MAPLE's script runs T = 2 (3 votes). We run T = 4 (5 votes, as on bioRxiv) with the noise
     scaled by sqrt(5/3), which keeps the PE budget rho_PE exactly (Gaussian composition: rho = votes / (2 sigma^2)).
-    eps 1: MAPLE's T = 2. eps inf: T = 9, no noise.
+    eps 1: MAPLE's T = 2. eps inf: T = 9, no noise. MAPLE's own settings (maple_eps, MAPLE_EPS_SETTINGS) are kept
+    for runs that must match MAPLE's reported baseline (quota_pe.py --maple_T; tree quota_sweep-mapleT/).
 
 PMC-Patients specifics (MAPLE repo, pmc/: code only, no data; see pmc/README.md):
   - MAPLE ships no PMC data or AIM metadata. pmc/prepare_data.py splits PMC-Patients V2 into 240,294 private texts
@@ -80,6 +83,9 @@ _CFG = {
         # MAPLE privacy notebook, OpenReview: 3 votes at 1.876 (eps 4), 3.420 (eps 2), 6.325 (eps 1)
         eps={"4.0": (4, rescale_noise(1.876414555237503, 3, 5)), "2.0": (4, rescale_noise(3.4202124076206792, 3, 5)),
              "1.0": (2, 6.325387702318415), "inf": (9, 0.0)},
+        # MAPLE openreview/MAPLE/main_experiment.sh, MAPLE.py runs (--PE_T, --PE_noise_multiplier)
+        maple_eps={"4.0": (2, 1.876414555237503), "2.0": (2, 3.4202124076206792), "1.0": (2, 6.325387702318415),
+                   "inf": (9, 0.0)},
         # MAPLE openreview/MAPLE/main_experiment.sh, PE.py runs
         augpe_eps={"4.0": (9, 3.000778920378073), "2.0": (9, 5.418702035826035), "1.0": (9, 9.935410662820507),
                    "inf": (9, 0.0)},
@@ -117,6 +123,7 @@ METADATA = CFG["metadata"]
 LABEL_ATTRS = CFG["label_attrs"]
 CLASS_CONDITIONAL = bool(LABEL_ATTRS)
 EPS_SETTINGS = CFG["eps"]
+MAPLE_EPS_SETTINGS = CFG.get("maple_eps", CFG["eps"])   # bioRxiv / PMC: our settings are MAPLE's
 AUGPE_EPS_SETTINGS = CFG["augpe_eps"]
 DEFAULT_BLIND = CFG["blind"]
 FT_BACKBONE = CFG["ft_backbone"]

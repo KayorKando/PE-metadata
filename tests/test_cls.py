@@ -195,6 +195,29 @@ def test_summary_and_paired_differences(tmp_path):
     assert p.loc["augpe-ft", "vs"] == "augpe" and p.loc["augpe-ft", "diff"] == pytest.approx(0.04)
 
 
+def test_mapleT_runs_are_paired_only_among_themselves(tmp_path):
+    """quota_sweep-mapleT (MAPLE's own T and noise, 2026-12-29) and quota_sweep (ours) both hold arm maple at eps 4:
+    their paired differences stay apart (eps label eps4.0-mapleT)."""
+    assert cls.eps_of("quota_sweep-mapleT/eps4.0") == "eps4.0-mapleT"
+    assert cls.eps_of("quota_sweep/eps4.0") == "eps4.0" and cls.eps_of("augpe-ft/eps2.0") == "eps2.0"
+    assert cls.eps_of("real") == ""
+    out = tmp_path / "cls"
+    for s, name in enumerate(["lam0", "lam0_seed1", "lam0_seed2"]):
+        fake_result(out, f"quota_sweep/eps4.0/maple/{name}/round4", "area", 0.40 + 0.01 * s, arm="maple", run=name,
+                    seed=s, round=4)
+        fake_result(out, f"quota_sweep/eps4.0/maple-ft/{name}/round4", "area", 0.45 + 0.01 * s, arm="maple-ft",
+                    run=name, seed=s, round=4)
+        fake_result(out, f"quota_sweep-mapleT/eps4.0/maple/{name}/round2", "area", 0.50 + 0.01 * s, arm="maple",
+                    run=name, seed=s)
+        fake_result(out, f"quota_sweep-mapleT/eps4.0/maple-ft/{name}/round2", "area", 0.52 + 0.01 * s, arm="maple-ft",
+                    run=name, seed=s)
+    cls.summarize(out)
+    p = pd.read_csv(out / "paired.csv").query("metric == 'test_acc'").set_index("eps")
+    assert p.loc["eps4.0", "diff"] == pytest.approx(0.05) and p.loc["eps4.0-mapleT", "diff"] == pytest.approx(0.02)
+    assert (p["n"] == 3).all()
+    assert "| quota_sweep-mapleT/eps4.0 | maple | last | 3 |" in (out / "CLS.md").read_text()
+
+
 # ---------------- job and setup scripts ----------------
 def stub_bin(tmp_path, log):
     b = tmp_path / "bin"
@@ -251,6 +274,14 @@ def test_nano5_cls_sbatch(tmp_path):
     (c,) = [l.split() for l in log.read_text().splitlines() if "--shard" in l]
     assert c[c.index("--pe_root") + 1] == f"{work}/quota_sweep/eps4.0" and c[c.index("--pe_root") + 2] == "--csv"
     assert c[c.index("--csv") + 1] == f"pool_eps4.0={work}/round0/eps4.0/pool.csv" and c[c.index("--runs") + 1] == "maple/lam0*"
+    # MAPLE's-T runs (quota_sweep-mapleT/, 2026-12-29), every round
+    log.write_text("")
+    (work / "quota_sweep-mapleT/eps4.0").mkdir(parents=True)
+    env.update(SOURCES="mapleT", RUNS_GLOB="*", ROUNDS="all")
+    r = subprocess.run(["bash", "downstream/nano5_cls.sbatch"], cwd=REPO, env=env, capture_output=True, text=True)
+    assert r.returncode == 0, r.stdout + r.stderr
+    (c,) = [l.split() for l in log.read_text().splitlines() if "--shard" in l]
+    assert c[c.index("--pe_root") + 1] == f"{work}/quota_sweep-mapleT/eps4.0" and c[c.index("--rounds") + 1] == "all"
     # refused: another dataset's root, or PE_DATASET set to another dataset
     log.write_text("")
     (work / "DATASET").write_text("pmc\n")

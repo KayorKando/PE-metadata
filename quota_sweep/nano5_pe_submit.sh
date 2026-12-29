@@ -15,6 +15,8 @@
 # for its vLLM engine (2 for a 32B model: generator/README.md). A job then asks GEN_TP GPUs per run (at most 8 per job).
 # OpenReview: export PE_DATASET=openreview first (data root /work/$USER/PE-openreview, see openreview/README.md); use
 # ANNOTATOR=qwen for lambda > 0 (Qwen labels in the loop, no classifier). AFTER may list several jobs: AFTER=<id1>:<id2>.
+# MAPLE_T=1: MAPLE's own T and noise (pe_data.MAPLE_EPS_SETTINGS; OpenReview eps 4 / 2: T = 2) for a baseline that
+# matches MAPLE's paper; runs land in $PE_DATA/quota_sweep-mapleT/eps$EPS/ instead, jobs are named ...pe<eps>-mapleT-...
 # Runs land in $PE_DATA/quota_sweep/eps$EPS/<annotator>[-<vemb>]/lam*/, lambda = 0 in maple[-<vemb>]/. Finished runs
 # (DONE) are left out when the jobs are built, unfinished ones resume after their last round: after a
 # TIMEOUT or a failure, rerun the same command and only the missing runs are submitted.
@@ -56,7 +58,7 @@ for v in $VOTE_EMBS; do
     { echo "no $v embedder yet ($PE_DATA/vote_embedding/eps$EPS/$VEMB_DIR): train it first" \
            "(vote_embedding/nano5_train.sbatch), then pass its job id as AFTER=<jobid>"; exit 1; }
 done
-ROOT=$PE_DATA/quota_sweep/eps$EPS
+ROOT=$(sweep_root "$PE_DATA" "$EPS")
 
 # build the jobs: key -> "vemb seed lam;vemb seed lam;..." (finished runs left out)
 declare -A GROUPS_; order=()
@@ -70,8 +72,8 @@ done; done; done
 [ ${#order[@]} -gt 0 ] || { echo "nothing to submit: all runs are done"; exit 0; }
 
 dep=(); [ -z "$AFTER" ] || dep=(--dependency=afterok:"$AFTER")
-export ANNOTATOR EPS EXTRA=${EXTRA:-} NANO5_DATA=$PE_DATA PE_DATASET GEN_MODEL GEN_TP    # sbatch passes the environment on
-echo "dataset $PE_DATASET, data root $PE_DATA, eps $EPS, generator $GEN_MODEL ($GEN_TP GPU(s) per run)"
+export ANNOTATOR EPS EXTRA=${EXTRA:-} NANO5_DATA=$PE_DATA PE_DATASET GEN_MODEL GEN_TP MAPLE_T=${MAPLE_T:-}   # sbatch passes the environment on
+echo "dataset $PE_DATASET, data root $PE_DATA, eps $EPS, generator $GEN_MODEL ($GEN_TP GPU(s) per run), runs in $ROOT"
 total=0
 for key in "${order[@]}"; do
   IFS=';' read -ra runs <<< "${GROUPS_[$key]}"
@@ -80,6 +82,7 @@ for key in "${order[@]}"; do
   [ "$ng" -le 8 ] || { echo "job $key would need $ng GPUs (> 8 per node): use a finer GROUP_BY or fewer SEEDS"; exit 1; }
   total=$((total + n))
   name="pe-$key"; [ "$PE_DATASET" = biorxiv ] || name="$(job_prefix)pe$EPS-$key"     # e.g. or-pe4.0-t5-lam0
+  [ "${MAPLE_T:-0}" = 0 ] || name="$(job_prefix)pe$EPS-mapleT-$key"                # e.g. or-pe4.0-mapleT-t5-lam0
   echo "job $name: $n run(s) on $ng GPU(s): ${GROUPS_[$key]}"
   RUNS="${GROUPS_[$key]}" sbatch --job-name="$name" --gres=gpu:"$ng" --cpus-per-task=$((CPUS_PER_RUN * n)) \
     --mem=$((MEM_PER_RUN * n))G --time="$TIME" --partition="$PARTITION" "${dep[@]}" quota_sweep/nano5_pe.sbatch

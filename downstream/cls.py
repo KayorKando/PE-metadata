@@ -263,6 +263,17 @@ def train_classifier(model, ids, y, pad_id, evals, epochs=EPOCHS, batch=BATCH, l
 
 
 # ---------------- summary ----------------
+def eps_of(tree):
+    """The privacy level a PE tree is paired within: 'eps4.0' for quota_sweep/eps4.0, augpe/eps4.0, ...;
+    'eps4.0-mapleT' for quota_sweep-mapleT/eps4.0 (MAPLE's own T and noise), so those runs are compared only with each
+    other, never with the runs at our T; '' for CSV sets."""
+    t = str(tree)
+    if "/" not in t:
+        return ""
+    head, eps = t.split("/")[0], t.split("/")[-1]
+    return f"{eps}-mapleT" if head.endswith("-mapleT") else eps
+
+
 def baseline_of(arm):
     """The arm a paired difference is taken against: Aug-PE + ft vote vs Aug-PE, every MAPLE-tree arm vs MAPLE's t5
     vote ('maple'). None for the baselines themselves and the CSV sets."""
@@ -281,7 +292,7 @@ def summarize(out):
         print(f"no results under {out}")
         return None
     df = pd.DataFrame(rows)
-    df["eps"] = df["tree"].map(lambda t: t.split("/")[-1] if "/" in str(t) else "")
+    df["eps"] = df["tree"].map(eps_of)
     df["rnd"] = [("csv" if k == "csv" else "last" if last else str(int(r)))
                  for k, last, r in zip(df["kind"], df["is_last"].astype(bool), df["round"])]
     keep = [c for c in ["train_set", "kind", "tree", "eps", "arm", "run", "lam", "seed", "round", "rnd", "task",

@@ -1,10 +1,14 @@
 #!/usr/bin/env bash
 # Nano5 LOGIN node, repo root, after `git pull`: every Nano5 job of the 12/19 plan in one go, chained.
 #   DRY=1 bash chain/nano5.sh          # print the plan (sbatch calls with made-up ids), submit nothing
-#   bash chain/nano5.sh                # submit; PARTS="cls" or PARTS="pmc" for one part only
+#   bash chain/nano5.sh                # submit; PARTS="cls", "orT" or "pmc" for some parts only (default: cls pmc)
 # Bash only (no Python on the login node). Run the one-time setup first: bash downstream/nano5_cls_setup.sh.
 # The plan (claude/credit-runbook-2026-12-19.md), "A -> B" = B waits for A (ok: only if A succeeded; any: A ended):
 #   OpenReview classification   or-cls-check (eps 4, 2 trainings) -ok-> or-cls (everything)
+#   OpenReview at MAPLE's T     (orT, 12/29) PE t5 + ft x 5 seeds at eps 4 / 2 with MAPLE's own T = 2 and noise
+#                                (MAPLE_T=1 -> quota_sweep-mapleT/; the baseline of MAPLE's paper) -any-> or-cls-mapleT
+#                                (classification) and gte MAUVE per eps; or-cls-rounds (no wait): classification at
+#                                every round of the eps 4 / 1 t5 runs at our T (which round matches MAPLE's numbers?)
 #   PMC, eps 4.0                 pmc-aim (if an AIM file is missing) -ok-> pmc-prep-eps4.0 (if not done) -ok-> PE t5 + ft
 #                                x 5 seeds (unfinished runs only); jobs of the 12/15 chain still queued are waited for
 #                                instead; then Aug-PE x 5 -ok-> Aug-PE + ft x 5
@@ -17,6 +21,8 @@ set -eo pipefail
 [ -f chain/nano5.sh ] || { echo "run from the repo root"; exit 1; }
 PARTS=${PARTS:-cls pmc}
 SEEDS=${SEEDS:-0 1 2 3 4}
+ORT_EPS=${ORT_EPS:-4.0 2.0}                  # orT: eps where MAPLE's T differs from ours (pe_data.MAPLE_EPS_SETTINGS)
+OR_ROOT=${OR_ROOT:-/work/$USER/PE-openreview}
 PMC_EPS=${PMC_EPS:-2.0 1.0 inf}
 PMC_ROOT=${PMC_ROOT:-/work/$USER/PE-pmc}
 GTE=Alibaba-NLP/gte-base-en-v1.5
@@ -24,14 +30,15 @@ CHAIN_NAME=nano5
 unset PE_DATASET NANO5_DATA GEN_TP GEN_MODEL     # each part sets its own dataset; nothing left from this shell
 source chain/lib.sh
 
-for p in $PARTS; do case $p in cls|pmc) ;; *) echo "PARTS: cls and / or pmc (got $p)"; exit 1 ;; esac; done
+for p in $PARTS; do case $p in cls|orT|pmc) ;; *) echo "PARTS: cls, orT and / or pmc (got $p)"; exit 1 ;; esac; done
 re=()                                             # only the requested parts: PARTS=pmc runs fine while or-cls is queued
 if [[ " $PARTS " == *" cls "* ]]; then re+=('or-cls(-check)?'); fi
+if [[ " $PARTS " == *" orT "* ]]; then re+=('or-(pe(4\.0|2\.0|1\.0|inf)-mapleT-.*|cls-mapleT|cls-rounds|mauve-mapleT-.*)'); fi
 if [[ " $PARTS " == *" pmc "* ]]; then
   re+=('pmc-(prep-eps(2\.0|1\.0|inf)|pe(2\.0|1\.0|inf)-.*|augpe(-ft)?-eps4\.0|mauve-.*|ntp-.*|claude-export)')
 fi
 guard "^($(IFS='|'; echo "${re[*]}"))$"
-dead '^(or-cls.*|pmc-.*)$'
+dead '^(or-.*|pmc-.*)$'
 
 if [[ " $PARTS " == *" cls "* ]]; then
   echo "== OpenReview classification (data /work/$USER/PE-openreview)"
@@ -39,6 +46,29 @@ if [[ " $PARTS " == *" cls "* ]]; then
     --time=01:00:00 downstream/nano5_cls.sbatch
   C=$JOB
   sub or-cls afterok "$C" -- --gres=gpu:4 --cpus-per-task=32 --mem=192G --time=08:00:00 downstream/nano5_cls.sbatch
+fi
+
+if [[ " $PARTS " == *" orT "* ]]; then
+  echo "== OpenReview at MAPLE's own T and noise, eps $ORT_EPS (data $OR_ROOT, runs in quota_sweep-mapleT/)"
+  [ "$(cat "$OR_ROOT/DATASET" 2>/dev/null)" = openreview ] || { echo "$OR_ROOT is not the OpenReview root (OR_ROOT=...)"; exit 1; }
+  export PE_DATASET=openreview NANO5_DATA=$OR_ROOT
+  WRAP_PREFIX=or-
+  declare -A PET_OF; ALLT=""
+  for e in $ORT_EPS; do                       # round-0 pool, blind.json and ft embedder of this eps are reused
+    wrap "" MAPLE_T=1 EPS=$e GROUP_BY=lam "VOTE_EMBS=t5 ft" LAMS=0 "SEEDS=$SEEDS" TIME=03:00:00 -- \
+      quota_sweep/nano5_pe_submit.sh
+    PET_OF[$e]=$JOBS; ALLT=$ALLT:$JOBS
+  done
+  sub or-cls-mapleT afterany "$ALLT" SOURCES=mapleT "EPS=$ORT_EPS" -- --gres=gpu:4 --cpus-per-task=32 --mem=192G \
+    --time=03:00:00 downstream/nano5_cls.sbatch
+  for e in $ORT_EPS; do
+    sub or-mauve-mapleT-eps$e afterany "${PET_OF[$e]}" EPS=$e CLEAN=1 MODEL=$GTE "MAUVE_ROOT=$OR_ROOT/quota_sweep-mapleT/eps$e" -- \
+      --gres=gpu:2 --cpus-per-task=16 --mem=96G --time=04:00:00 quota_sweep/nano5_mauve.sbatch
+  done
+  # which round of our runs gives MAPLE's numbers? t5 at eps 4 (T = 4, ours) and eps 1 (T = 2, MAPLE's own), every round
+  sub or-cls-rounds afterok "" SOURCES=maple "EPS=4.0 1.0" "RUNS_GLOB=maple/lam0*" ROUNDS=all -- --gres=gpu:4 \
+    --cpus-per-task=32 --mem=192G --time=03:00:00 downstream/nano5_cls.sbatch
+  unset PE_DATASET NANO5_DATA WRAP_PREFIX
 fi
 
 if [[ " $PARTS " == *" pmc "* ]]; then
