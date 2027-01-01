@@ -271,3 +271,53 @@ Outputs: `/work/$USER/PE-openreview/cls/<tree>/<run>/round<t>/<task>-ts<seed>/{r
 summary `cls/CLS.md`, `cls/runs.csv`, `cls/paired.csv` (arm − MAPLE t5, Aug-PE + ft − Aug-PE, same PE seed).
 Time: not measured; estimate 4–6 min per training on one H100 (10 epochs of ~2,000 texts at 512 tokens, fp32, plus
 validation + test after every epoch), ~140 trainings for everything = ~12 GPU-hours.
+
+# Bonus downstream tasks A and B (2026-12-31)
+
+Two tasks added beyond MAPLE's / Aug-PE's protocols, to answer "what does drift break". Design, controls and the
+predictions written before any run: project docs `claude/downstream-bonus-tasks-2026-12-31.md` and
+`claude/downstream-A-trts-openreview-2026-12-30.md`. Every text is stripped of markdown form first (MAUVE's `--clean`).
+
+**A, OpenReview, `downstream/trts.py`: does a synthetic review still say what its label says?** Train on real,
+test on synthetic (TRTS). Judges: roberta-base with cls.py's recipe, trained on the 8,396 real private reviews (true
+area / recommendation), best validation epoch, weights kept in `trts/judge/` (~0.5 GB each). They read every round
+of the t5 / ft runs (ours and MAPLE's T), Aug-PE (+ ft) and the Aug-PE runs' `prior.csv` (the LLM's unprompted texts).
+Per set: agreement with the label the text was made for (also per class and / ceiling = the judge's real test
+accuracy) and the JSD of the judge's predicted distribution to the made-for labels and to the prior's.
+Control: area (topic, seen by the t5 vote) vs recommendation (tone, expected unseen): `precheck` checks that premise.
+
+**B, bioRxiv, `downstream/tstr_attr.py`: one SciBERT classifier per attribute, synthetic → real (TSTR).** Labels:
+the 8 content attributes (Claude, both sides) and ACTG-ARL's research domain (Claude with ACTG-ARL's prompt, copied
+verbatim to `downstream/prompts/`; the only label the ft vote never trained on). Train sets: round 0 and the last
+round of the t5 / ft runs, plus 5 real samples of 2,000. Recipe: ACTG-ARL's, with warmup 10 % of the steps (their
+500 steps exceed our ~250). Variant `rw`: weighted to the attribute's AIM marginal (control (i)). Main figure:
+drift (Δ JSD of the train labels to the test labels, round 0 → last) against Δ macro-F1, one point per label.
+
+```bash
+cd ~/PE-metadata && git pull                 # login node; nothing below runs Python there
+S="--gres=gpu:1 --cpus-per-task=8 --mem=48G --time=00:30:00"      # small jobs (Nano5 refuses CPU-only jobs)
+# A: premise first, then the run (2 judges on 2 GPUs; reads every round; ends with the summary)
+MODE=precheck sbatch $S downstream/nano5_trts.sbatch;  cat /work/$USER/PE-openreview/trts/precheck/PRECHECK.md
+sbatch downstream/nano5_trts.sbatch;                    cat /work/$USER/PE-openreview/trts/TRTS.md
+# B: texts to label -> Mac (Claude API) -> precheck -> run (4 GPUs, ends with the summary)
+MODE=export sbatch $S downstream/nano5_tstr.sbatch
+#   Mac, repo root:  for k in domain schema; do for c in pull count submit; do bash downstream/mac_bonus_labels.sh $k $c; done; done
+#                    later: bash downstream/mac_bonus_labels.sh <k> status | fetch | push   (both k)
+MODE=precheck sbatch $S downstream/nano5_tstr.sbatch;  cat /work/$USER/PE-metadata/tstr/PRECHECK.md
+sbatch downstream/nano5_tstr.sbatch;                    cat /work/$USER/PE-metadata/tstr/TSTR.md
+```
+Both jobs resume (a finished judge / reading / training is skipped): after a time limit, or when new runs exist
+(e.g. orT's), submit the same line again. Settings are listed at the top of each `.sbatch`.
+Outputs: `trts/{judge,read}/…`, `TRTS.md`, `runs.csv`, `curves.csv` (data of `trts_curves.png`), `paired.csv`
+(ft − t5, Aug-PE + ft − Aug-PE, per round and of the per-seed slopes), `slopes.csv`, `priors.csv`;
+`tstr/<tree>/<run>/round<t>/<label>-<variant>-ts<seed>/{result.json, per_text.csv}`, `TSTR.md`, `runs.csv`,
+`settings.csv`, `paired.csv` (ft − t5, t5+rw − t5, ft − t5+rw, ft+rw − t5+rw), `drift.csv` (data of
+`drift_vs_downstream_eps4.0.png`), `PRECHECK.md`.
+Time (estimates, not measured): A ≈ 20 min per judge + ≈ 15 min of reading per shard; B ≈ 300 trainings of 1–2 min
+on 4 GPUs ≈ 2 h; Claude labels for B ≈ 45k short domain calls + ≈ 9k schema calls (`count` gives the cost).
+Tests: `python -m pytest tests/test_bonus_downstream.py` (tiny random BERT, CPU, ~10 s): metrics by hand, the
+reweighting and the warmup schedule, the domain-label patch of annotate_claude.py, tiny end-to-end runs that resume
+and summarize, and the job / Mac scripts (stubs).
+
+## Running A and B on the lab GPU box
+See `lab/README.md` (3x RTX Pro 6000, no Slurm: `bash lab/run.sh downstream/nano5_tstr.sbatch 1,1,2,2 MODE=run`).
