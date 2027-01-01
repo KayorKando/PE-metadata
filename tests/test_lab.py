@@ -1,16 +1,32 @@
-"""Lab GPU box scripts (lab/): run.sh runs the Slurm job scripts of bonus tasks A and B without Slurm or modules, with
-the data root, GPUs and work folder of the lab box; nano5_bundle.sh packs only what the tasks read; setup.sh unpacks it.
-Stub python / nvidia-smi: nothing is trained here."""
+"""Lab GPU box scripts (lab/): run.sh runs the Slurm job scripts of bonus tasks A and B without Slurm or modules, each
+in its own tmux session, with the data root, GPUs and work folder of the lab box; nano5_bundle.sh packs only what the
+tasks read; setup.sh unpacks it. Stub python / nvidia-smi: nothing is trained here. tmux runs on a private server per
+test (TMUX_TMPDIR), and job windows close when the job ends (LAB_RUN_NO_SHELL)."""
 import os
+import shutil
 import subprocess
 import tarfile
+import tempfile
 import time
 from pathlib import Path
+
+import pytest
 
 REPO = Path(__file__).resolve().parents[1]
 
 
-def lab_env(tmp_path, extra=None):
+needs_tmux = pytest.mark.skipif(shutil.which("tmux") is None, reason="tmux not installed")
+
+
+@pytest.fixture
+def tmux_dir():
+    d = tempfile.mkdtemp(prefix="tm")                       # short path: tmux sockets have a length limit
+    yield d
+    subprocess.run(["tmux", "kill-server"], env={**os.environ, "TMUX_TMPDIR": d}, capture_output=True)
+    shutil.rmtree(d, ignore_errors=True)
+
+
+def lab_env(tmp_path, extra=None, tmux_dir=None):
     """A lab box in tmp: $PE_WORK/envs/maple/bin/python is a stub that logs its calls; no module / conda / sbatch."""
     work = tmp_path / "data"
     log = tmp_path / "calls.log"
@@ -24,7 +40,9 @@ def lab_env(tmp_path, extra=None):
                        "module": f'echo "MODULE $*" >> {log}\n', "conda": f'echo "CONDA $*" >> {log}\n'}.items():
         (b / name).write_text("#!/usr/bin/env bash\n" + body)
         (b / name).chmod(0o755)
-    env = {**os.environ, "PATH": f"{b}:{os.environ['PATH']}", "USER": "tester", "PE_WORK": str(work), **(extra or {})}
+    env = {**os.environ, "PATH": f"{b}:{os.environ['PATH']}", "USER": "tester", "PE_WORK": str(work),
+           "TMUX_TMPDIR": tmux_dir or str(tmp_path), "LAB_RUN_NO_SHELL": "1", **(extra or {})}
+    env.pop("TMUX", None)
     for k in ("PE_DATASET", "NANO5_DATA", "MODE", "EPS", "LABELS", "EXTRA", "CUDA_VISIBLE_DEVICES", "SLURM_JOB_ID",
               "SLURM_CPUS_PER_TASK", "SLURM_SUBMIT_DIR", "PE_SITE", "LAB_DATA"):
         if not (extra and k in extra):
@@ -40,8 +58,9 @@ def run(args, env):
     return subprocess.run(["bash", *args], cwd=REPO, env=env, capture_output=True, text=True)
 
 
-def test_run_tstr_foreground_uses_lab_paths_and_gpus(tmp_path):
-    env, work, log = lab_env(tmp_path, {"WAIT": "1"})
+@needs_tmux
+def test_run_tstr_waits_uses_lab_paths_and_gpus(tmp_path, tmux_dir):
+    env, work, log = lab_env(tmp_path, {"WAIT": "1"}, tmux_dir)
     r = run(["lab/run.sh", "downstream/nano5_tstr.sbatch", "1,1,2", "MODE=run", "LABELS=dominant_data_type"], env)
     assert r.returncode == 0, r.stdout + r.stderr
     c = calls(log)
@@ -53,21 +72,27 @@ def test_run_tstr_foreground_uses_lab_paths_and_gpus(tmp_path):
     assert all(x[x.index("--data") + 1] == data for x in runs)
     assert all(x[x.index("--num_shards") + 1] == "3" for x in runs)
     assert any("summary" in x for x in py)
-    outs = list((work / "logs").glob("tstr_attr-lab*.out")) or list((work / "logs").glob("tstr-lab*.out"))
-    assert outs and "TSTR run" in outs[0].read_text()
+    assert "TSTR run" in r.stdout and "[lab/run.sh] exit 0" in r.stdout       # WAIT=1 prints the log at the end
+    outs = list((work / "logs").glob("tstr-lab*.out"))
+    assert len(outs) == 1 and "TSTR run" in outs[0].read_text()
+    assert outs[0].with_suffix(".rc").read_text().strip() == "0"
+    assert "tmux attach -t tstr-lab" in r.stdout
     assert list((work / "logs").glob("tstr-lab*-todo.txt"))                 # the job's own logs go to $PE_WORK/logs
 
 
-def test_run_trts_detached_dataset_from_script_and_status(tmp_path):
-    env, work, log = lab_env(tmp_path)
+@needs_tmux
+def test_run_trts_in_tmux_dataset_from_script_and_status(tmp_path, tmux_dir):
+    env, work, log = lab_env(tmp_path, None, tmux_dir)
     a = work / "n5" / "PE-openreview"
     (a / "quota_sweep" / "eps4.0").mkdir(parents=True)
     (a / "DATASET").write_text("openreview\n")
     r = run(["lab/run.sh", "downstream/nano5_trts.sbatch", "0,0", "MODE=run", "SOURCES=maple"], env)
     assert r.returncode == 0, r.stdout + r.stderr
-    assert "pid " in r.stdout and "kill -- -" in r.stdout
+    assert "tmux kill-session -t trts-lab" in r.stdout
     jobs = (work / "logs" / "lab-jobs.tsv").read_text().splitlines()
     assert len(jobs) == 1 and jobs[0].split("\t")[2:4] == ["downstream/nano5_trts.sbatch", "0,0"]
+    sess = jobs[0].split("\t")[1]
+    assert sess.startswith("trts-lab")
     for _ in range(100):                                                    # the detached job ends by itself
         if any("summary" in x for x in calls(log)):
             break
@@ -82,7 +107,60 @@ def test_run_trts_detached_dataset_from_script_and_status(tmp_path):
         if "ended" in s.stdout:
             break
         time.sleep(0.1)
-    assert s.returncode == 0 and "ended" in s.stdout and "nano5_trts.sbatch" in s.stdout
+    assert s.returncode == 0 and "ended, exit 0" in s.stdout and f"[{sess}]" in s.stdout
+
+
+@needs_tmux
+def test_stopped_job_shows_as_stopped(tmp_path, tmux_dir):
+    env, work, log = lab_env(tmp_path, None, tmux_dir)
+    py = work / "envs" / "maple" / "bin" / "python"                       # the job hangs at its first python call
+    py.write_text(f'#!/usr/bin/env bash\necho "PY $*" >> {log}\nsleep 30\n')
+    (work / "claude_bonus").mkdir(parents=True)
+    r = run(["lab/run.sh", "downstream/nano5_tstr.sbatch", "0", "MODE=run", "LABELS=dominant_data_type"], env)
+    assert r.returncode == 0, r.stdout + r.stderr
+    sess = (work / "logs" / "lab-jobs.tsv").read_text().split("\t")[1]
+    time.sleep(0.5)
+    s = run(["lab/status.sh"], env)
+    assert "RUNNING" in s.stdout, s.stdout
+    subprocess.run(["tmux", "kill-session", "-t", sess], env=env, check=True)
+    s = run(["lab/status.sh"], env)
+    assert "stopped (tmux session gone" in s.stdout
+
+
+@needs_tmux
+def test_queue_runs_lines_in_order_and_resumes(tmp_path, tmux_dir):
+    env, work, log = lab_env(tmp_path, None, tmux_dir)
+    (work / "claude_bonus").mkdir(parents=True)
+    q = tmp_path / "night.txt"
+    q.write_text("# tonight\n"
+                 "downstream/nano5_tstr.sbatch 1,2 MODE=run LABELS=dominant_data_type TRAIN_SEEDS=42\n\n"
+                 "wait_for $LAB_DATA/PE-metadata/claude_bonus/claude_domain.csv 0\n"
+                 "downstream/nano5_tstr.sbatch 0 MODE=run LABELS=dominant_data_type TRAIN_SEEDS=43\n")
+    r = run(["lab/queue.sh", str(q)], env)
+    assert r.returncode == 0 and "3 lines" in r.stdout, r.stdout + r.stderr
+    qlog = work / "logs" / "queue-night.log"
+    for _ in range(100):
+        if qlog.exists() and "no lines left" in qlog.read_text():
+            break
+        time.sleep(0.1)
+    text = qlog.read_text()
+    assert "gave up waiting for " + str(work / "n5/PE-metadata/claude_bonus/claude_domain.csv") in text
+    assert text.count("  done") == 2 and "FAILED" not in text
+    runs = [x for x in calls(log) if x[0] == "PY" and "--shard" in x]
+    seeds = [x[x.index("--train_seeds") + 1] for x in runs]
+    assert seeds == ["42", "42", "43"] and [x[1] for x in runs] == ["CUDA=1", "CUDA=2", "CUDA=0"]
+    assert (work / "logs" / "queue-night.pos").read_text().strip() == "3"
+    s = run(["lab/queue.sh", str(q), "--status"], env)
+    assert "3 of 3 lines done" in s.stdout
+    with q.open("a") as f:                                                 # appended later: resumes after line 3
+        f.write("downstream/nano5_tstr.sbatch 2 MODE=summary\n")
+    r = run(["lab/queue.sh", str(q)], env)
+    assert "resuming queue night after line 3" in r.stdout
+    for _ in range(100):
+        if qlog.read_text().count("no lines left") == 2:
+            break
+        time.sleep(0.1)
+    assert qlog.read_text().count("  done") == 3
 
 
 def test_run_rejects_bad_arguments(tmp_path):

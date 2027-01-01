@@ -33,6 +33,8 @@ Layout on the box (same as Nano5's `/work/$USER`, under `PE_WORK=/data/$USER`):
    ```
 
 ## During the booking (Claude over ssh, from the repo root on the box)
+Every job runs in tmux (`lab/run.sh` makes one session per job; `lab/queue.sh` runs a list of jobs back to back in a
+session of its own), so nothing depends on the ssh connection or on the Mac being on.
 ```bash
 git pull
 bash lab/setup.sh unpack <lab_bundle.tgz copied to the box>
@@ -40,14 +42,18 @@ bash lab/setup.sh look          # GPUs, torch CUDA on Blackwell, packages, model
 bash lab/setup.sh install       # only if look reports a missing package
 bash lab/setup.sh models        # roberta-base, SciBERT, sentence-t5-base, tiktoken (curl)
 WAIT=1 bash lab/run.sh downstream/nano5_trts.sbatch 0 MODE=precheck   # A: recommendation must be near chance
-bash lab/run.sh downstream/nano5_trts.sbatch 0,0 MODE=run             # A: 2 judges on GPU 0
-bash lab/run.sh downstream/nano5_tstr.sbatch 1,1,2,2 MODE=run         # B: 4 shards on GPUs 1 and 2
-bash lab/status.sh                                                    # jobs, GPUs, finished trainings, disk
+bash lab/queue.sh $PE_WORK/queues/g0.txt      # e.g. A, then B with train seed 43, on GPU 0
+bash lab/queue.sh $PE_WORK/queues/g12.txt     # e.g. B with train seed 42, then 44, on GPUs 1 and 2
+bash lab/status.sh                            # jobs (tmux sessions), GPUs, finished trainings, disk
+bash lab/queue.sh $PE_WORK/queues/g0.txt --status
+tmux attach -t <session>                      # watch a job live; leave with Ctrl-b d
 ```
+- Queue lines are `lab/run.sh` arguments, plus `wait_for <file> <minutes>` and `sleep <minutes>`. The file is read again
+  before every line: append lines to keep the GPUs busy without restarting the queue. Two queues must not run the same
+  trainings (give them different GPUs and, for B, different `TRAIN_SEEDS`).
 - B skips `research_domain` until `n5/PE-metadata/claude_bonus/claude_domain.csv` is there, and the real reference
-  samples until `claude_schema.csv` is there. Copy them over when fetched and start the same B line again: finished
-  trainings (with `result.json`) are skipped. Same for A once orT (`quota_sweep-mapleT`) is bundled.
-- `bash lab/run.sh <job script> <GPUS> [VAR=value ...]` works for any of the repo's job scripts that read
-  `PE_SITE` / `PE_WORK` (so far `downstream/nano5_trts.sbatch`, `downstream/nano5_tstr.sbatch`). A job runs in its own
-  process group, detached from ssh: `kill -- -<pid>` stops it (pids in `lab/status.sh`).
+  samples until `claude_schema.csv` is there. A later B line picks them up: finished trainings (with `result.json`)
+  are skipped. Same for A once more runs are bundled.
+- A job's tmux window stays open after it ends (exit code on its last line); `tmux kill-session -t <session>` closes it
+  and stops a job that still runs.
 - At the end: copy `trts/` and `tstr/` (summaries, CSVs, `result.json`, `per_text.csv`) back to the Mac.

@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # What runs on the lab box and how far it got. From the repo root on the lab box:   bash lab/status.sh [N]
-# Lists the jobs of $PE_WORK/logs/lab-jobs.tsv (running / ended, with the last N lines of each log, default 3), the
+# Lists the jobs of $PE_WORK/logs/lab-jobs.tsv (running / ended with exit code, their tmux session, the last N lines
+# of each log, default 3; watch one live with tmux attach -t <session>), the
 # GPUs, the finished trainings of bonus tasks A (trts/) and B (tstr/), and the free space on /data. ALL=1: every log.
 PE_WORK=${PE_WORK:-/data/$USER}
 LAB_DATA=${LAB_DATA:-$PE_WORK/n5}
@@ -9,12 +10,13 @@ logs=$PE_WORK/logs
 echo "== $(date '+%F %T') on $(hostname)"
 if [ -s "$logs/lab-jobs.tsv" ]; then
   total=$(wc -l < "$logs/lab-jobs.tsv"); i=0
-  while IFS=$'\t' read -r tag pid script gpus vars; do
+  while IFS=$'\t' read -r tag sess script gpus vars; do
     i=$((i + 1))
     name=$(basename "$script"); name=${name%.*}; name=${name#nano5_}
-    s=$(ps -o stat= -p "$pid" 2>/dev/null | tr -d ' ')
-    if [ -n "$s" ] && [ "${s#Z}" = "$s" ]; then st="RUNNING"; else st="ended  "; fi      # a zombie has ended
-    echo "-- $st $tag pid $pid  $script  GPUs $gpus  $vars"
+    if [ -f "$logs/$name-$tag.rc" ]; then st="ended, exit $(cat "$logs/$name-$tag.rc")"
+    elif tmux has-session -t "=$sess" 2>/dev/null; then st="RUNNING"
+    else st="stopped (tmux session gone, no exit code)"; fi
+    echo "-- $st  [$sess]  $script  GPUs $gpus  $vars"
     if [ "$st" = "RUNNING" ] || [ -n "${ALL:-}" ] || [ "$i" -gt $((total - 4)) ]; then     # running + last 4
       tail -n "$N" "$logs/$name-$tag.out" 2>/dev/null | sed 's/^/     /'
     fi
