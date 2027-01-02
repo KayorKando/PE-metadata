@@ -388,9 +388,13 @@ def main():
     p.add_argument("--max_len", type=int, default=512)
     p.add_argument("--word_count", action="store_true",
                    help="ablation: also train a head on the measured word count (MAPLE bins, round(words/50)*50)")
+    p.add_argument("--attributes", nargs="+", default=None, choices=ATTRS, metavar="ATTR",
+                   help="train heads on these content attributes only (phi-swap with a chosen visibility change; "
+                        "default: all). The others get no head, so the backbone learns nothing about them")
     args = p.parse_args()
-    attrs = ATTRS + (["word_count"] if args.word_count else [])
-    default_dir = args.loss + ("-wc" if args.word_count else "")
+    sub = [a for a in ATTRS if a in set(args.attributes)] if args.attributes else None   # schema order
+    attrs = (sub or ATTRS) + (["word_count"] if args.word_count else [])
+    default_dir = args.loss + ("-wc" if args.word_count else "") + (f"-attrs{len(sub)}" if sub else "")
     out = Path(args.out or Path(os.environ.get("PE_DATA", ".")) / "vote_embedding" / f"eps{args.eps}" / default_dir)
 
     t0 = time.time()
@@ -422,7 +426,8 @@ def main():
     hist.update(share_over_max_len=over, train_seconds=round(time.time() - t0, 1),
                 n_train=len(tr), n_val=len(va), n_test=len(te))
     config = {"loss": args.loss, "sigma": args.sigma, "max_len": args.max_len, "base_model": args.model,
-              "attributes": attrs, **({"word_count": True} if args.word_count else {}), "seed": args.seed,
+              "attributes": attrs, **({"word_count": True} if args.word_count else {}),
+              **({"attribute_subset": sub} if sub else {}), "seed": args.seed,
               "split": "group_split(70/15/15)" + ("" if req else " by text"),
               "pool_qwen": str(args.pool_qwen), **{k: getattr(args, k) for k in
                                                    ("stage1_epochs", "stage1_lr", "epochs", "lr", "head_lr_mult",

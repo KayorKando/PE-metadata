@@ -1,0 +1,376 @@
+\documentclass[11pt,aspectratio=169]{beamer}
+\usepackage{fontspec}
+\usepackage{amsmath,amssymb}
+\usepackage{microtype}
+
+% palette: dove base + dark overrides
+\usecolortheme{dove}
+\colorlet{mut}{white!52!black}
+\colorlet{acc}{cyan!55!white}
+\setbeamercolor{background canvas}{bg=black}
+\setbeamercolor{normal text}{fg=white,bg=black}
+\setbeamercolor{structure}{fg=white}
+\setbeamercolor{frametitle}{fg=white}
+\setbeamercolor{title}{fg=white}
+\setbeamercolor{subtitle}{fg=mut}
+\setbeamercolor{author}{fg=mut}
+\setbeamercolor{date}{fg=mut}
+\setbeamercolor{alerted text}{fg=acc}
+\setbeamercolor{itemize item}{fg=mut}
+\setbeamercolor{itemize subitem}{fg=mut}
+
+\setbeamertemplate{navigation symbols}{}
+\setbeamertemplate{itemize item}{\small\raise0.15ex\hbox{\textbullet}}
+\setbeamertemplate{itemize subitem}{\scriptsize\raise0.15ex\hbox{--}}
+\setbeamerfont{frametitle}{size=\large,series=\bfseries}
+\setbeamerfont{title}{size=\Large,series=\bfseries}
+
+% frame title + hairline rule underneath
+\setbeamertemplate{frametitle}{%
+  \vspace{0.8em}%
+  {\usebeamerfont{frametitle}\usebeamercolor[fg]{frametitle}\insertframetitle\par}%
+  \vspace{0.25em}{\color{mut!45}\hrule height 0.4pt}\vspace{-0.2em}%
+}
+% muted footer: short title (left) + frame number (right)
+\setbeamertemplate{footline}{%
+  \hbox{\begin{beamercolorbox}[wd=\paperwidth,ht=2.4ex,dp=1.4ex,leftskip=1.2em,rightskip=1.2em]{}%
+    {\color{mut}\scriptsize \insertshorttitle}\hfill{\color{mut}\scriptsize\insertframenumber}%
+  \end{beamercolorbox}}%
+}
+\setbeamertemplate{title page}{%
+  \vfill{\usebeamerfont{title}\usebeamercolor[fg]{title}\inserttitle\par}
+  \vspace{0.6em}{\color{mut}\normalsize\insertsubtitle\par}
+  \vspace{1.6em}{\color{mut}\small\insertauthor\par}
+  \vspace{0.3em}{\color{mut}\footnotesize\insertdate\par}\vfill
+}
+
+% ---------- deck helpers ----------
+\usepackage{booktabs,colortbl,tabularx,array}
+\arrayrulecolor{mut}
+\setlength{\aboverulesep}{0.25ex}\setlength{\belowrulesep}{0.35ex}
+\newcommand{\fnote}[1]{\par\vspace{0.3em}{\color{mut}\tiny #1\par}}
+\newcommand{\hd}[1]{{\leavevmode\color{mut}#1}}
+\newcommand{\cm}{\textsuperscript{\color{mut}*}}
+\newcolumntype{L}{>{\raggedright\arraybackslash}X}
+\newcolumntype{P}[1]{>{\raggedright\arraybackslash}p{#1}}
+\setlength{\leftmargini}{1.0em}
+\setlength{\leftmarginii}{1.0em}
+\newenvironment{dense}{\footnotesize\setlength{\itemsep}{0.2em}\setlength{\parskip}{0.25em}}{}
+
+\title[Metadata drift in PE \textperiodcentered{} 2026-12-15]{Metadata Drift in Private Evolution}
+\subtitle{An independent annotator, ICL autocomplete, and PMC-Patients}
+\author{Kando Hsieh \textperiodcentered{} Eli Lab}
+\date{Advisor meeting \textperiodcentered{} 15 December 2026 \textperiodcentered{} work since 1 December}
+
+\begin{document}
+
+\begin{frame}[plain]\titlepage\end{frame}
+
+% =====================================================================
+\begin{frame}{Since 12/01: what was run against the 12/01 plan}
+\begin{dense}
+\scriptsize
+\begin{tabularx}{\linewidth}{@{}P{3.9cm}LP{4.2cm}@{}}
+\toprule
+\hd{12/01 item} & \hd{what was run} & \hd{result}\\
+\midrule
+Decision 1: second annotator & Claude Haiku 5.5, Batch API: pilot on both datasets (12/10); full bioRxiv relabel, 231,832 texts (12/15) & bioRxiv gain replicates; OpenReview blind gain n.s.\ in the pilot\\
+Decision 2: OpenReview utility & roberta-base classification not run: MAPLE's script builds \texttt{train\_file} before \texttt{item} is set & ---\\
+Decision 4: ft or \texttt{ftwc} & settled by the Claude relabel & \texttt{ftwc} adds nothing at the last round\\
+11/24 note 5: ICL tied to diversity & autocomplete: code, pilot, full $\varepsilon=4$ run, length-controlled run & synthetic demos help little; ft vs t5 set by demo format\\
+New (12/12): PMC-Patients & baselines read; pipeline coded, 26 tests pass & not run\\
+New (12/15): larger generator & Qwen2.5-32B rerun coded & not run\\
+\bottomrule
+\end{tabularx}
+\end{dense}
+\vspace{0.4em}
+{\footnotesize Claude API spent: USD 1.24 (pilot) + 17.38 (bioRxiv relabel) of the lab's USD 500.}
+\fnote{Nano5 login node cut every session 12/12--12/14 (cause unknown, reported to NCHC). API steps now run on the Mac; export and analysis run as sbatch jobs.}
+\end{frame}
+
+% =====================================================================
+\begin{frame}{Claude Haiku 5.5 relabels every finished bioRxiv run: 231k texts for USD 17}
+\begin{dense}
+\begin{itemize}
+\item \textbf{Why.} The ft vote is trained on Qwen2.5-7B labels of the round-0 pool, and its results were scored with Qwen labels. A gain could then mean that survivors move toward \alert{Qwen's reading} of a label, not toward the real distribution.
+\item \textbf{What.} Claude Haiku 5.5 with MAPLE's annotation prompt labels round 0 and the last round of all 97 finished runs, plus the full test set: 231,832 unique texts, 230,979 labelled. Qwen JSD recomputed from the round CSVs matches all 6,780 stored values (max.\ difference 0).
+\item \textbf{Agreement with MAPLE's Gemini test labels} (Cohen's $\kappa$): Claude is closer than Qwen on 6 of 8 attributes, e.g.\ research\_goal 0.46 vs 0.28, experimental\_approach 0.71 vs 0.61, disease\_mention 0.77 vs 0.67. Qwen is closer on model\_organism and research\_focus\_scale.
+\item \textbf{Failures.} 853 texts (0.37\,\%), nearly all refusals on pathogen and infection content: texts Qwen labels Infectious Disease are 66.9\,\% of failures and 10.7\,\% of all texts. Failures per arm at the last round range 22--62, so paired arm differences are unaffected; Claude's disease\_mention slightly under-counts infectious disease.
+\end{itemize}
+\end{dense}
+\fnote{Pilot of 12/10: 500 survivors per seed of t5 and ft at $\varepsilon=4$ plus 1,000 test texts, per dataset. Full report and CSVs on Nano5: \texttt{PE-metadata/claude\_full/analysis/}.}
+\end{frame}
+
+% =====================================================================
+\begin{frame}{The ft gain holds under Claude at every $\varepsilon$}
+\begin{dense}
+\scriptsize
+\setlength{\tabcolsep}{3.5pt}\begin{tabular*}{\linewidth}{@{\extracolsep{\fill}}llrrrr@{}}
+\toprule
+\hd{$\varepsilon$} & \hd{arm $-$ base} & \hd{blind} & \hd{other} & \hd{all} & \hd{blind, content only}\\
+\midrule
+4 & ft $-$ t5 & $-0.197$ / $\mathbf{-0.172}$ & $-0.039$ / $-0.041$ & $-0.092$ / $-0.085$ & $-0.107$ / $\mathbf{-0.070}$\\
+2 & ft $-$ t5 & $-0.169$ / $-0.149$ & $-0.036$ / $-0.037$ & $-0.080$ / $-0.074$ & $-0.102$ / $-0.071$\\
+1 & ft $-$ t5 & $-0.063$ / $-0.050$ & $-0.037$ / $-0.035$ & $-0.046$ / $-0.040$ & $-0.085$ / $-0.066$\\
+$\infty$ & ft $-$ t5 & $-0.183$ / $-0.157$ & $-0.030$ / $-0.031$ & $-0.081$ / $-0.073$ & $-0.104$ / $-0.067$\\
+\midrule
+4 & Aug-PE + ft $-$ Aug-PE & $-0.177$ / $-0.169$ & $-0.025$ / $-0.036$ & $-0.075$ / $-0.080$ & $-0.083$ / $-0.070$\\
+\bottomrule
+\end{tabular*}
+\end{dense}
+\vspace{0.5em}
+\begin{dense}
+\begin{itemize}
+\item Each cell is Qwen / Claude. Every difference excludes 0 under \alert{both annotators}; so do the embedder seeds 1 and 2, ft sentence-t5 and \texttt{ftwc}, each against t5.
+\item Blind = sample\_size, dominant\_data\_type and word\_count; ``content only'' drops word\_count, which is measured, not labelled. Under Claude the content-only blind gain is two thirds of Qwen's.
+\item On the attributes the vote embedding already separates (``other''), both annotators give the same gain.
+\end{itemize}
+\end{dense}
+\fnote{bioRxiv, $\lambda=0$, last round. JSD to the real test labels of the same annotator; mean over 5 seeds, paired by seed; negative = ft closer to real. 95\,\% t-intervals in \texttt{paired.csv}.}
+\end{frame}
+
+% =====================================================================
+\begin{frame}{Blind-attribute drift over rounds is confirmed by Claude}
+\begin{columns}[T,onlytextwidth]
+\begin{column}{0.61\textwidth}
+\vspace{0.3em}
+\includegraphics{figs/drift_qwen_vs_claude.png}
+\end{column}
+\begin{column}{0.37\textwidth}
+\begin{dense}
+\begin{itemize}
+\item t5 vote: blind JSD rises under both annotators (Claude 0.134 $\to$ 0.264). Aug-PE, also a t5 vote, rises less (0.280 $\to$ 0.317).
+\item ft vote: it falls under both, from MAPLE init (0.177 $\to$ 0.092) and from the Aug-PE pool (0.224 $\to$ 0.148).
+\item Claude \alert{measures a larger t5 rise} than Qwen (+0.130 vs +0.101), so the drift does not come from Qwen's labelling of synthetic text.
+\end{itemize}
+\end{dense}
+\end{column}
+\end{columns}
+\fnote{bioRxiv, $\varepsilon=4$, $\lambda=0$; blind-attribute mean JSD, mean over 5 PE seeds. Last round: round 4 with MAPLE init, round 9 for Aug-PE. Middle rounds not relabelled yet, so no curves and no intervals here.}
+\end{frame}
+
+% =====================================================================
+\begin{frame}{Annotators disagree where the labels are least reliable}
+\begin{dense}
+\scriptsize
+\begin{tabularx}{\linewidth}{@{}Lrrr@{}}
+\toprule
+\hd{ft $-$ t5, $\varepsilon=4$, last round} & \hd{Qwen} & \hd{Claude} & \hd{$\kappa$ Claude--Qwen, test}\\
+\midrule
+bioRxiv sample\_size\cm & $-0.064\pm0.018$ & $+0.033\pm0.012$ & 0.36\\
+bioRxiv dominant\_data\_type\cm & $-0.150$ & $-0.173$ & 0.55\,\textsuperscript{p}\\
+\midrule
+OpenReview primary\_strength\cm\,\textsuperscript{p} & $-0.091\pm0.018$ & $+0.001\pm0.039$ & 0.25\\
+OpenReview clarity\_and\_presentation\_quality\,\textsuperscript{p} & $+0.061\pm0.028$ & $+0.099\pm0.016$ & 0.57\\
+OpenReview blind mean\,\textsuperscript{p} & $-0.052\pm0.016$ & $-0.017\pm0.027$ & ---\\
+OpenReview all attributes\,\textsuperscript{p} & $-0.032\pm0.005$ & $-0.019\pm0.007$ & ---\\
+\bottomrule
+\end{tabularx}
+\end{dense}
+\vspace{0.4em}
+\begin{dense}
+\begin{itemize}
+\item sample\_size changes sign at \alert{every $\varepsilon$}. It has the lowest agreement of any bioRxiv attribute (Claude--Gemini 0.47, Qwen--Gemini 0.35), and the ft vote learned it from Qwen labels: the one place where the circularity can act. Under Claude the content blind gain comes from dominant\_data\_type.
+\item On OpenReview the all-attribute gain replicates at 60\,\% of Qwen's size, but the blind gain rests on primary\_strength, which Claude does not see. Either circularity or noisier Claude labels (JSD floor 0.054 vs 0.038); the full relabel can separate the two.
+\item clarity is worse under ft with both annotators.
+\end{itemize}
+\end{dense}
+\fnote{\cm\ blind attribute. \textsuperscript{p} pilot of 12/10: 500 survivors per seed. $\pm$: 95\,\% t-interval over 5 paired seeds. bioRxiv rows: full relabel.}
+\end{frame}
+
+% =====================================================================
+\begin{frame}{Under Claude, neither the quota nor the word-count head adds to ft}
+\begin{dense}
+\begin{itemize}
+\item \textbf{Quota on the t5 vote} ($\lambda = 0.25$ to 1): the blind gain grows with $\lambda$ under both annotators, but comes mostly from word\_count. The content-only blind gain is $-0.01$ to $-0.03$, best at $\lambda = 0.5$--$0.75$. At $\lambda=1$ the other attributes get worse under Claude ($+0.016\pm0.003$).
+\item \textbf{Quota on the ft vote}: $\lambda=0.5$ leaves all and other unchanged (blind $-0.018$ under Claude only); $\lambda=1$ (2 seeds) is worse under Qwen.
+\item \textbf{Word-count head} (\texttt{ftwc} $-$ ft, last round, Qwen / Claude):
+\end{itemize}
+\vspace{0.2em}
+\scriptsize
+\begin{tabular}{@{\hspace{1.2em}}lrrr@{}}
+\toprule
+& \hd{blind} & \hd{other} & \hd{all}\\
+\midrule
+\texttt{ftwc} $-$ ft & $-0.000$ / $-0.012$ & $+0.009$ / $+0.008$ & $+0.006$ / $+0.002$\\
+\bottomrule
+\end{tabular}
+\par\vspace{0.4em}\footnotesize
+The head fixed length at round 1 on bioRxiv (12/01), but at the last round it costs other attributes under both annotators.
+\par\vspace{0.5em}
+\textbf{Proposed method choice:} the \alert{ft vote}; the quota as the fallback where the vote embedding cannot be fine-tuned; \texttt{ftwc} to the appendix.
+\end{dense}
+\fnote{bioRxiv, $\varepsilon=4$, 5 seeds unless stated. Quota labels from the per-attribute classifiers, as before.}
+\end{frame}
+
+% =====================================================================
+\begin{frame}{ICL autocomplete: does a synthetic set help an LLM continue real abstracts?}
+\begin{dense}
+\begin{itemize}
+\item \textbf{Query and target.} The first $P=128$ tokens of a real bioRxiv test abstract; the target is the rest, up to 1,024 tokens (1,944 of 2,000 test texts).
+\item \textbf{Demos.} Texts from one set, 2,048 tokens per prompt ($\le 512$ per demo, $\le 16$ demos), before the query. Sets: last-round survivors of t5 and ft (round 4) and Aug-PE (round 9), 5 PE seeds each; the real private set and the round-0 pool, 5 random 2,000-text samples each.
+\item \textbf{Modes.} \emph{rand}: random texts of the set. \emph{retr}: texts nearest to the prefix by gte-base-en-v1.5, a model no vote uses. \emph{meta}: texts nearest by Hamming distance between metadata labels.
+\item \textbf{Score.} Llama-3.1-8B base. With $\overline{\mathrm{NLL}}_j$ the mean NLL of target token $j$ over test texts,
+\[
+\mathrm{gain} \;=\; \frac{1}{256}\sum_{j=0}^{255}\Big(\overline{\mathrm{NLL}}{}^{\,\text{zero-shot}}_j-\overline{\mathrm{NLL}}{}^{\,\text{demos}}_j\Big)\quad\text{nats/token},
+\]
+so every target position counts equally and long texts do not dominate. Zero-shot NLL is 2.041 nats/token; a gain of 0.01 is about 1\,\% lower perplexity.
+\item \textbf{Prefix length} from the pilot (seed 0, 200 texts, $P\in\{32,64,128\}$): $P=128$ gave the largest real retr $-$ rand.
+\end{itemize}
+\end{dense}
+\fnote{bioRxiv, $\varepsilon=4$, $\lambda=0$. Llama-3.1's cutoff (Dec 2023) overlaps part of bioRxiv's range; every comparison is paired on the same LLM and test texts.}
+\end{frame}
+
+% =====================================================================
+\begin{frame}{Synthetic demos help little, and not as near neighbours}
+\begin{columns}[T,onlytextwidth]
+\begin{column}{0.47\textwidth}
+\scriptsize\setlength{\tabcolsep}{3.5pt}
+\begin{tabular}{@{}lrrrr@{}}
+\toprule
+\hd{set} & \hd{rand} & \hd{retr} & \hd{retr $-$ rand} & \hd{sim\_top1}\\
+\midrule
+real & 0.0178 & \alert{0.0606} & $+0.0428$ & 0.635\\
+t5 & 0.0077 & 0.0099 & $+0.0022$ & 0.618\\
+ft & 0.0069 & 0.0074 & $+0.0005$ & 0.617\\
+Aug-PE & 0.0073 & 0.0095 & $+0.0022$ & 0.568\\
+pool & 0.0042 & 0.0046 & $+0.0004$ & 0.606\\
+\bottomrule
+\end{tabular}
+\par\vspace{0.3em}
+{\color{mut}\tiny gain in nats/token, mean over 5 seeds or samples; sd of retr $-$ rand: real 0.0046, t5 0.0004, ft 0.0006, Aug-PE 0.0003, pool 0.0008. sim\_top1: mean cosine (gte) from a query prefix to its nearest set text.}
+\end{column}
+\begin{column}{0.51\textwidth}
+\begin{dense}
+\begin{itemize}
+\item Random synthetic demos give 39--43\,\% of the random-real gain.
+\item Retrieval adds $+0.043$ for real texts (6\,\% lower perplexity in total), $+0.002$ for t5 and Aug-PE, and nothing for ft and the pool.
+\item The nearest synthetic text is about as close in gte space as the nearest real one (0.57--0.62 vs 0.64), yet it does not carry the specifics of the real abstract. This is an \alert{instance-level coverage gap} that neither MAUVE nor attribute JSD measures.
+\item The votes still help: from the round-0 pool to t5 or Aug-PE survivors the rand gain about doubles.
+\end{itemize}
+\end{dense}
+\end{column}
+\end{columns}
+\fnote{13--18 queries per real sample (0.8\,\%) have a training text at cosine $\ge 0.95$, likely the same preprint in train and test; the real retr row is somewhat inflated. Recompute without them: pending (per-text CSVs).}
+\end{frame}
+
+% =====================================================================
+\begin{frame}{Matching metadata: ft covers more label profiles but gains less from them}
+\begin{dense}
+\scriptsize
+\begin{tabular}{@{}lrrrr@{}}
+\toprule
+\hd{set} & \hd{exact profile match} & \hd{Hamming to nearest} & \hd{gain, meta (Qwen)} & \hd{gain, meta (inherited)}\\
+\midrule
+t5 & 0.187 & 1.23 & 0.0097 & 0.0085\\
+ft & \alert{0.271} & 1.02 & 0.0079 & 0.0067\\
+Aug-PE & 0.197 & 1.24 & 0.0090 & ---\\
+real & --- & --- & --- & 0.0507\\
+\bottomrule
+\end{tabular}
+\end{dense}
+\vspace{0.4em}
+\begin{dense}
+\begin{itemize}
+\item \emph{meta} mode picks demos by metadata alone: Hamming distance over the schema attributes (word\_count left out), ties at random. ``Qwen'': Qwen labels of query and set texts. ``Inherited'': the test texts' Gemini labels vs the AIM metadata a synthetic text was generated from.
+\item Exact profile match: share of queries for which the set holds a text with the query's full label profile (Qwen labels). 27\,\% for ft, 19\,\% for t5: the drift fix seen text by text.
+\item Yet label-matched ft demos help less than t5's (0.0079 vs 0.0097). For real texts, label matching adds $+0.033$ over random.
+\item Labels read off the text guide better than the inherited metadata for both votes (t5 0.0097 vs 0.0085; ft 0.0079 vs 0.0067): where the assigned metadata and the content disagree, ICL utility is lost.
+\end{itemize}
+\end{dense}
+\fnote{Whole demos ($\le 512$ tokens each); gain in nats/token, mean over 5 seeds. No Qwen labels exist for real texts, no AIM metadata for Aug-PE.}
+\end{frame}
+
+% =====================================================================
+\begin{frame}{ft vs t5 on ICL changes sign with demo completeness}
+\begin{columns}[T,onlytextwidth]
+\begin{column}{0.555\textwidth}
+\vspace{0.2em}
+\includegraphics{figs/icl_ft_minus_t5_by_position.png}
+\end{column}
+\begin{column}{0.425\textwidth}
+\begin{dense}
+\begin{itemize}
+\item \textbf{Whole demos}: ft $-$ t5 $= -0.0025\pm0.0006$, all from long texts and late positions; $-0.0001\pm0.0006$ with texts weighted equally.
+\item \textbf{Demos cut to 256 tokens}, 8 per prompt: $+0.0075\pm0.0014$.
+\item Cutting lowers every gain by 0.015--0.027: demos that all stop near 256 tokens teach the LLM that texts end there. Half of ft's demos are short and stay whole, so ft loses least.
+\item Positions 0--63, covered by every demo: $|\text{ft} - \text{t5}| \le 0.0009$, n.s.
+\item Format moves the gain \alert{about 10$\times$} more than content.
+\end{itemize}
+\end{dense}
+\end{column}
+\end{columns}
+\fnote{retr mode; ft $-$ t5 paired by PE seed; $\pm$ and error bars: 95\,\% t-interval, $n=5$. Whole demos: about 5 per prompt for t5, 8 for ft.}
+\end{frame}
+
+% =====================================================================
+\begin{frame}{PMC-Patients: one LLM for ground truth and evaluation}
+\begin{dense}
+\begin{itemize}
+\item \textbf{Why.} ACTG-ARL reports on PMC-Patients, so the paper needs it (12/12).
+\item \textbf{What is released.} MAPLE's repository has PMC code (8-attribute schema and prompt, NTP, MAUVE/JSD) but no data, labels or AIM files. ACTG-ARL releases only its DP synthetic PMC sets, 5,000 texts per $\varepsilon$.
+\item \textbf{Private-set size.} Inverting MAPLE's zCDP accounting ($\rho_{\mathrm{PE}} = 0.9\rho$, $\delta = 1/n$, $T+1$ votes) on its PMC noise scales gives $n = 240{,}294$ at $\varepsilon = 1, 2, 4$: ACTG-ARL's training set from PMC-Patients V2. The same inversion returns MAPLE's bioRxiv (28,846) and OpenReview (8,396) sizes.
+\item \textbf{Split.} Seeded shuffle into 240,294 private, 5,000 validation, 5,000 test texts (ACTG-ARL's sizes; their split is not released).
+\item \textbf{Labels.} Claude labels all 250,294 texts: the ground truth for AIM, the donated examples and the test reference. Qwen labels only the round-0 pool, to train the ft embedder. The paper's PMC JSD compares Claude labels of survivors with Claude test labels; the ft embedder never sees a Claude label, so there is \alert{no circularity} by design. bioRxiv and OpenReview keep MAPLE's Gemini AIM metadata.
+\item \textbf{Cost} (estimates): ground truth USD 15--30; $\varepsilon=4$, t5 and ft, 5 seeds about 40 GPU-hours plus USD 5--10 for survivor labels; the full grid about 200 GPU-hours.
+\end{itemize}
+\end{dense}
+\fnote{Status: code written, not run. Open: ACTG-ARL's PMC classification label and split, and its NTP recipe (Aug-PE or MAPLE style); questions for Yuzheng Hu, an author of both papers.}
+\end{frame}
+
+% =====================================================================
+\begin{frame}{Generator ablation: is the drift an artefact of a 7B generator?}
+\begin{dense}
+\begin{itemize}
+\item \textbf{Question.} The first step of the drift is a generator that does not follow the assigned metadata. A reviewer can ask whether that is a weakness of MAPLE's Qwen2.5-7B.
+\item \textbf{Design.} Qwen2.5-32B-Instruct (bf16, 4.6$\times$ the parameters) as the generator; everything else fixed: bioRxiv, $\varepsilon=4$ with MAPLE's $T$ and $\sigma$, $\lambda=0$, t5 and ft votes, seeds 0--2; same private set, AIM metadata, donated examples and test set. The ft embedder is again trained on Qwen2.5-7B labels of the new pool.
+\item \textbf{Comparable across generators:} Claude labels of round 0 and the last round, word\_count JSD, cleaned gte MAUVE. In-loop JSD is not, since its labels come from the generator itself.
+\item \textbf{First readout, before any PE run:} compliance of the 32B round-0 pool, requested AIM metadata vs labels of the generated text per attribute, and requested vs measured word count, against the 7B pool.
+\item \textbf{Either outcome goes in the paper.} Drift persists: a property of the PE vote, and the drift claim (C1) holds beyond 7B. Drift much smaller: the claim is scoped to generators whose prior differs from the data.
+\end{itemize}
+\end{dense}
+\fnote{Cost (estimate): 35--45 GPU-hours, USD 2 of Claude. 32B in bf16 fits one H200 (Nano5 queue \texttt{normal2}) or two H100s. Status: code written, not run.}
+\end{frame}
+
+% =====================================================================
+\begin{frame}{Next steps, in order of what they unblock}
+\begin{dense}
+\scriptsize
+\begin{tabularx}{\linewidth}{@{}rP{4.6cm}LP{2.6cm}@{}}
+\toprule
+& \hd{step} & \hd{why at this place} & \hd{cost}\\
+\midrule
+1 & PMC ground truth (Claude, Mac) & gates all PMC GPU work; the batch queue takes one dataset at a time & USD 15--30\\
+2 & 32B generator: pool, compliance, PE & uses the GPUs while step 1 runs & 35--45 GPU-h\\
+3 & OpenReview Claude relabel, all survivors & the pilot's blind gain was n.s.; more texts narrow it & USD 1.3 / 10k texts\\
+4 & OpenReview roberta classification & the OpenReview utility metric; MAPLE's script to fix & not estimated\\
+5 & PMC: AIM, round 0, PE $\varepsilon=4$, Claude labels & the third dataset & 40 GPU-h + USD 5--10\\
+6 & ICL: drop real near copies; bootstrap over texts & robustness of the ICL numbers; no GPU & ---\\
+7 & Claude labels of middle rounds & drift curves with intervals & USD 90--110\\
+\bottomrule
+\end{tabularx}
+\end{dense}
+\fnote{NCHC deletes \texttt{/work} files unused for 28 days, without backup; step 7 needs the middle-round files of the November runs. A \texttt{/project} allocation (backed up, not purged) is requested by the project PI in iService.}
+\end{frame}
+
+% =====================================================================
+\begin{frame}{Summary and decisions}
+\begin{dense}
+\begin{itemize}
+\item On bioRxiv, Claude labels reproduce the ft vote's gain at every $\varepsilon$ and the t5 vote's drift over rounds.
+\item The two annotators part on sample\_size and on OpenReview primary\_strength, the labels with the lowest agreement.
+\item In ICL autocomplete, PE sets lack near neighbours of real abstracts, and ft vs t5 is decided by demo format, not content.
+\end{itemize}
+\vspace{0.6em}
+\alert{Decisions for today}
+\begin{enumerate}
+\item Claude as the main evaluation annotator and Qwen as secondary, with blind gains claimed per attribute only where both agree?
+\item Method: the ft vote, with the quota as the no-fine-tuning fallback and \texttt{ftwc} in the appendix?
+\item ICL autocomplete as an analysis section on coverage and format, or first a cleaner control (whole demos from texts within the test length range, one set size for all)?
+\item The 32B generator ablation, about 40 GPU-hours, now?
+\item Request a \texttt{/project} allocation on NCHC before \texttt{/work} purges the November runs?
+\end{enumerate}
+\end{dense}
+\end{frame}
+
+\end{document}

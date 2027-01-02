@@ -303,3 +303,35 @@ def test_pool_without_prompt_metadata_splits_by_text(bert, tmp_path, monkeypatch
         assert len(sp[name]) > 0
     for i in range(30):
         assert part[i] == part[150 + i]
+
+
+def test_train_embedder_attribute_subset(bert, tmp_path, monkeypatch):
+    """--attributes trains heads on the chosen content attributes only (schema order, whatever the order given); the
+    saved model and FTEmbedder know only those; default dir normsoftmax-attrs<k>."""
+    import json
+    import pandas as pd
+    from vote_embedding.embedder import FTEmbedder
+    from vote_embedding.train_embedder import ATTRS, main as train_main
+    rng = np.random.default_rng(1)
+    df = pd.DataFrame({"text": random_texts(150, 4)})
+    for a, c in BIORXIV_SCHEMA.items():
+        df["map_" + a] = rng.choice(c[:4], len(df))
+        df[a] = rng.choice(c[:3], len(df))
+    pool = tmp_path / "pool.csv"
+    df.to_csv(pool, index=False)
+    monkeypatch.setenv("PE_DATA", str(tmp_path / "data"))
+    pick = [ATTRS[5], ATTRS[1], ATTRS[3]]
+    monkeypatch.setattr("sys.argv", ["x", "--pool_qwen", str(pool), "--model", bert, "--epochs", "1", "--max_len", "32",
+                                     "--attributes", *pick])
+    train_main()
+    d = tmp_path / "data" / "vote_embedding" / "eps4.0" / "normsoftmax-attrs3"
+    cfg = json.loads((d / "config.json").read_text())
+    want = [ATTRS[1], ATTRS[3], ATTRS[5]]
+    assert cfg["attributes"] == want and cfg["attribute_subset"] == want
+    _, heads, classes, _ = load(d)
+    assert list(classes) == want and heads.attrs == want
+    emb = FTEmbedder(d, batch=8, device="cpu", log_overflow=False)
+    assert emb(list(df.text[:4])).shape == (4, 768) and set(emb.predict(list(df.text[:4]))) == set(want)
+    monkeypatch.setattr("sys.argv", ["x", "--pool_qwen", str(pool), "--attributes", "not_an_attribute"])
+    with pytest.raises(SystemExit):
+        train_main()

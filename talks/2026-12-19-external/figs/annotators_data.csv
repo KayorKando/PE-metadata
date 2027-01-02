@@ -1,0 +1,5 @@
+annotator,vote,round0,last_round,source
+Qwen2.5-7B,original,0.1822997653911367,0.2830209417885299,all_rounds.csv
+Qwen2.5-7B,fine-tuned,0.18567478699258566,0.0863067757853218,all_rounds.csv
+Claude Haiku 5.5,original,0.134,0.264,"12/15 deck, claude_full/analysis"
+Claude Haiku 5.5,fine-tuned,0.177,0.092,"12/15 deck, claude_full/analysis"

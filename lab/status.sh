@@ -18,7 +18,7 @@ if [ -s "$logs/lab-jobs.tsv" ]; then
     else st="stopped (tmux session gone, no exit code)"; fi
     echo "-- $st  [$sess]  $script  GPUs $gpus  $vars"
     if [ "$st" = "RUNNING" ] || [ -n "${ALL:-}" ] || [ "$i" -gt $((total - 4)) ]; then     # running + last 4
-      tail -n "$N" "$logs/$name-$tag.out" 2>/dev/null | sed 's/^/     /'
+      tr '\r' '\n' < "$logs/$name-$tag.out" 2>/dev/null | grep -v 'it/s\]$' | tail -n "$N" | cut -c1-200 | sed 's/^/     /'   # no progress bars
     fi
   done < "$logs/lab-jobs.tsv"
 else

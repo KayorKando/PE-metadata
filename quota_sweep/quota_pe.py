@@ -9,9 +9,11 @@ differ only in selection). Then for t = 0..T:
 Labels used *inside* the loop come from --loop_annotator; evaluation always uses
 --eval_annotator (default qwen = ground truth for now). word_count is always measured.
 
-Vote embedding: --vote_emb t5 (default, MAPLE's sentence-t5) or ft (the fine-tuned BiomedBERT
-from vote_embedding/train_embedder.py, --vote_emb_path). The vote uses it for both the private
-points and the candidates. MAUVE always stays on sentence-t5: with ft, t5 features are computed
+Vote embedding: --vote_emb t5 (default, MAPLE's sentence-t5), ft (the fine-tuned BiomedBERT
+from vote_embedding/train_embedder.py, --vote_emb_path) or st (phi-swap: any sentence-transformers model, off the
+shelf, --vote_emb_name / --vote_emb_maxlen, embeddings L2-normalised as sentence-t5's are; a plain HF encoder such
+as BiomedBERT gets sentence-transformers' mean pooling). The vote uses it for both the private
+points and the candidates. MAUVE always stays on sentence-t5: with ft / st, t5 features are computed
 for the K survivors only; with t5 the old code path (Xs = Xc[sel]) is unchanged.
 
 OpenReview (PE_DATASET=openreview): the vote is class-conditional as in MAPLE's openreview/MAPLE/MAPLE.py: private
@@ -123,6 +125,43 @@ class Embedder:
         return out
 
 
+class STVoteEmbedder:
+    """--vote_emb st (phi-swap): an off-the-shelf sentence-transformers model as the vote embedding, L2-normalised
+    (sentence-t5's own output is unit length). Length-sorted batches as Embedder; cached() stores the private set's
+    embeddings under $PE_DATA/cache (the candidates change every round and are not cached)."""
+
+    def __init__(self, name, max_len=512, batch=32, cache_dir=None):
+        from sentence_transformers import SentenceTransformer
+        self.m = SentenceTransformer(name, device="cuda")
+        self.m.max_seq_length = max_len
+        self.batch, self.cache_dir = batch, cache_dir
+        self.name = f"st-{str(name).rstrip('/').replace('/', '_')}-{max_len}"
+
+    def __call__(self, texts):
+        import torch
+        texts = list(texts)
+        order = np.argsort([len(t) for t in texts])
+        out = np.zeros((len(texts), self.m.get_sentence_embedding_dimension()), np.float32)
+        for i in range(0, len(order), self.batch):
+            idx = order[i:i + self.batch]
+            out[idx] = self.m.encode([texts[j] for j in idx], batch_size=self.batch, convert_to_numpy=True,
+                                     normalize_embeddings=True, show_progress_bar=False)
+        torch.cuda.empty_cache()
+        return out
+
+    def cached(self, texts):
+        import hashlib
+        from blindness.embed import save_atomic
+        texts = list(texts)
+        key = hashlib.sha1(("\n".join(texts) + self.name).encode()).hexdigest()[:16]
+        path = Path(self.cache_dir or "cache") / f"emb_{self.name}_{key}.npy"
+        if path.exists():
+            return np.load(path)
+        X = self(texts)
+        save_atomic(path, X)
+        return X
+
+
 def main():
     p = argparse.ArgumentParser()
     p.add_argument("--maple_dir", required=True)
@@ -154,9 +193,13 @@ def main():
     p.add_argument("--gpu_mem", type=float, default=0.5,
                    help="vLLM gpu_memory_utilization; the rest is for sentence-t5 + the classifier annotator")
     p.add_argument("--emb_batch", type=int, default=32, help="sentence-t5 (and ft vote embedding) batch size")
-    p.add_argument("--vote_emb", default="t5", choices=["t5", "ft"],
+    p.add_argument("--vote_emb", default="t5", choices=["t5", "ft", "st"],
                    help="t5: sentence-t5 (MAPLE); ft: fine-tuned BiomedBERT / SciBERT (OpenReview) or sentence-t5 "
-                        "(vote_embedding/). MAUVE stays on t5")
+                        "(vote_embedding/); st: an off-the-shelf sentence-transformers model (--vote_emb_name). "
+                        "MAUVE stays on t5")
+    p.add_argument("--vote_emb_name", default=None,
+                   help="--vote_emb st: sentence-transformers model id or folder (e.g. BAAI/bge-base-en-v1.5)")
+    p.add_argument("--vote_emb_maxlen", type=int, default=512, help="--vote_emb st: max_seq_length (tokens)")
     p.add_argument("--vote_emb_path", default=None,
                    help="trained ft embedder (default $PE_DATA/vote_embedding/eps<eps>/normsoftmax)")
     p.add_argument("--seed", type=int, default=0)
@@ -166,6 +209,8 @@ def main():
     args.blind = load_blind(args.blind, args.blind_json, required=not args.prep_only)
     if CLASS_CONDITIONAL and args.cell_mode != "raking":
         p.error("class-conditional datasets support --cell_mode raking only")
+    if args.vote_emb == "st" and not args.vote_emb_name:
+        p.error("--vote_emb st needs --vote_emb_name")
     pe_data.check_data_root()
 
     T, sigma = (MAPLE_EPS_SETTINGS if args.maple_T else EPS_SETTINGS)[args.eps]
@@ -200,6 +245,10 @@ def main():
         from vote_embedding.embedder import FTEmbedder
         vemb = FTEmbedder(args.vote_emb_path, batch=args.emb_batch, cache_dir=str(data_root / "cache"))
         print(f"vote embedding: {vemb.name} from {args.vote_emb_path}", flush=True)
+    elif args.vote_emb == "st":
+        vemb = STVoteEmbedder(args.vote_emb_name, args.vote_emb_maxlen, batch=args.emb_batch,
+                              cache_dir=str(data_root / "cache"))
+        print(f"vote embedding: {vemb.name} (off the shelf, L2-normalised)", flush=True)
     compute_mauve = load_mauve(args.maple_dir)
 
     # --- private voters, AIM target over cells of B, test reference ---
@@ -210,6 +259,8 @@ def main():
     if args.vote_emb == "t5":
         X_priv = embed(priv["text"].astype(str).tolist(), "sentence-t5-base", 1024, batch_size=args.emb_batch,  # 256 OOMs next to vLLM on H100 80GB
                        cache_dir=str(data_root / "cache"))
+    elif args.vote_emb == "st":
+        X_priv = vemb.cached(priv["text"].astype(str).tolist())  # cached under $PE_DATA/cache
     else:
         X_priv = vemb(priv["text"].astype(str).tolist())  # cached under $PE_DATA/cache
     aim = pe_data.load_aim(args.maple_dir, args.eps)

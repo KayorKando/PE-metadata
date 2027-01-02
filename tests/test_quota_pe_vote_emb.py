@@ -176,3 +176,48 @@ def test_ft_vote_differs_from_t5_and_resumes(env, monkeypatch, capsys):
     run(root / "ft", T=1, vote_emb="ft")                                  # continue the finished T=0 run
     assert "resuming after round 0" in capsys.readouterr().out
     assert [r["round"] for r in metrics(b)] == [0, 1]
+
+
+class FakeST:
+    """--vote_emb st stand-in: a different deterministic embedding (dim 12), unit length."""
+    made = []
+
+    def __init__(self, name, max_len=512, batch=32, cache_dir=None):
+        self.name, self.cache_dir = f"st-{name.replace('/', '_')}-{max_len}", cache_dir
+        FakeST.made.append((name, max_len))
+
+    def __call__(self, texts):
+        X = np.stack([np.random.default_rng(_h("st" + t)).normal(size=12) for t in texts]).astype(np.float32) \
+            if len(texts) else np.zeros((0, 12), np.float32)
+        return X / np.maximum(np.linalg.norm(X, axis=1, keepdims=True), 1e-12)
+
+    def cached(self, texts):
+        from pathlib import Path
+        Path(self.cache_dir).mkdir(parents=True, exist_ok=True)
+        (Path(self.cache_dir) / f"emb_{self.name}_x.npy").write_bytes(b"")
+        return self(list(texts))
+
+
+def test_st_phi_swap_votes_with_the_named_model_mauve_on_t5(env, monkeypatch):
+    import quota_sweep.quota_pe as qp
+    root, run, calls = env
+    monkeypatch.setattr(qp, "STVoteEmbedder", FakeST)
+    FakeST.made.clear()
+    a = run(root / "t5", T=0)
+    b = run(root / "st", T=1, vote_emb="st", vote_emb_name="BAAI/bge-base-en-v1.5", vote_emb_maxlen=256)
+    cfg = json.loads((b / "config.json").read_text())
+    assert cfg["vote_emb"] == "st" and cfg["vote_emb_name"] == "BAAI/bge-base-en-v1.5" and cfg["vote_emb_maxlen"] == 256
+    assert FakeST.made == [("BAAI/bge-base-en-v1.5", 256)]
+    assert list((root / "cache").glob("emb_st-BAAI_bge-base-en-v1.5-256_*.npy"))     # private set: cached
+    sa, sb = (set(pd.read_csv(x / "round_0.csv")["text"]) for x in (a, b))
+    assert sa != sb                                                       # a different phi picks other survivors
+    for t, q in enumerate(calls[1:]):                                     # MAUVE still on t5 features
+        surv = pd.read_csv(b / f"round_{t}.csv")["text"].astype(str).tolist()
+        assert np.allclose(q, fake_t5(surv))
+    assert [r["round"] for r in metrics(b)] == [0, 1]
+
+
+def test_st_needs_a_model_name(env):
+    root, run, _ = env
+    with pytest.raises(SystemExit):
+        run(root / "st", T=0, vote_emb="st")

@@ -1,0 +1,9 @@
+vote,lam,csv_arm,blind_jsd,blind_ci95,n,mauve_gte,blind_prev_deck,n_prev_deck,mauve_source
+original,0.0,maple,0.2830209417885299,0.008004986218162017,5,0.631,0.283,5,"talks/2026-12-01/figs/frontier_data.csv (gte_clean, from Nano5 check-mauve-2026-11-30)"
+original,0.25,classifier,0.23436274163526374,0.007222679113976427,5,0.692,0.234,5,"talks/2026-12-01/figs/frontier_data.csv (gte_clean, from Nano5 check-mauve-2026-11-30)"
+original,0.5,classifier,0.18139661679018515,0.005100955854821033,5,0.67,0.181,5,"talks/2026-12-01/figs/frontier_data.csv (gte_clean, from Nano5 check-mauve-2026-11-30)"
+original,0.75,classifier,0.14176155734112977,0.002573171372280001,5,0.661,0.142,5,"talks/2026-12-01/figs/frontier_data.csv (gte_clean, from Nano5 check-mauve-2026-11-30)"
+original,1.0,classifier,0.1299127313073349,0.005490550929924337,5,0.54,0.13,5,"talks/2026-12-01/figs/frontier_data.csv (gte_clean, from Nano5 check-mauve-2026-11-30)"
+fine-tuned,0.0,maple-ft,0.0863067757853218,0.004600452946554296,5,0.751,0.086,5,"talks/2026-12-01/figs/frontier_data.csv (gte_clean, from Nano5 check-mauve-2026-11-30)"
+fine-tuned,0.5,classifier-ft,0.08419857466201026,0.004673828887949894,5,0.771,0.084,5,"talks/2026-12-01/figs/frontier_data.csv (gte_clean, from Nano5 check-mauve-2026-11-30)"
+fine-tuned,1.0,classifier-ft,0.11698904908228394,0.0017041206360166707,2,0.622,0.117,2,"talks/2026-12-01/figs/frontier_data.csv (gte_clean, from Nano5 check-mauve-2026-11-30)"
